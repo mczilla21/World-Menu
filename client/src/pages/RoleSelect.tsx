@@ -3,10 +3,11 @@ import { useState, useEffect, useRef } from 'react';
 import { useSettings } from '../hooks/useSettings';
 import { useI18n } from '../i18n/useI18n';
 import { useTheme } from '../hooks/useTheme';
+import { setToken } from '../lib/authFetch';
 
 export default function RoleSelect() {
   const navigate = useNavigate();
-  const { settings } = useSettings();
+  const { settings, fetchSettings } = useSettings();
   const { t } = useI18n();
   const theme = useTheme();
   const [showPin, setShowPin] = useState(false);
@@ -39,6 +40,11 @@ export default function RoleSelect() {
         body: JSON.stringify({ pin: pin.trim() }),
       });
       const data = await res.json();
+      if (data.ok && data.token) {
+        setToken(data.token);
+        // Settings were loaded before login, without the manager-only parts -- reload them.
+        fetchSettings();
+      }
       if (data.ok && data.station) {
         sessionStorage.setItem('wm_station', JSON.stringify(data.station));
         localStorage.setItem('role', 'kitchen');
@@ -88,7 +94,7 @@ export default function RoleSelect() {
           navigate('/server');
         }
       } else {
-        setError('Invalid PIN');
+        setError(res.status === 429 && data.error ? data.error : 'Invalid PIN');
         setPin('');
       }
     } catch {

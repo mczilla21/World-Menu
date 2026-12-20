@@ -287,7 +287,7 @@ export default function ItemDetail({ item, translatedName, translatedDesc, curre
 
           {/* Price */}
           <div className="text-xl font-bold mt-3" style={{ color: themeColor }}>
-            {item.is_special && item.special_price != null && !hasVariants && (
+            {!!item.is_special && item.special_price != null && !hasVariants && (
               <span className="line-through text-gray-400 font-normal mr-2 text-base">{currency}{item.price.toFixed(2)}</span>
             )}
             {currency}{basePrice.toFixed(2)}

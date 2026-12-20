@@ -1,14 +1,19 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { getDb } from '../db/connection.js';
 import { broadcastToAll } from '../ws/broadcast.js';
+import { issueToken, getSession, isManager, noEmployeesYet, pinLockedOut, pinFailed, pinSucceeded, LOCKED_OUT_MESSAGE } from '../auth.js';
 
 export function registerPosRoutes(app: FastifyInstance) {
 
   // ============================================
   // 1. EMPLOYEES
   // ============================================
-  app.get('/api/employees', () => {
-    return getDb().prepare('SELECT * FROM employees WHERE is_active = 1 ORDER BY name').all();
+  // PINs and pay rates only go to a logged-in manager/owner (the Team screen). Everyone
+  // else -- including the login page, which just needs to know staff exist -- gets names.
+  app.get('/api/employees', (req) => {
+    const rows = getDb().prepare('SELECT * FROM employees WHERE is_active = 1 ORDER BY name').all() as any[];
+    if (isManager(getSession(req))) return rows;
+    return rows.map(r => ({ id: r.id, name: r.name, role: r.role, language: r.language, is_active: r.is_active }));
   });
 
   app.get('/api/employees/all', () => {
@@ -77,18 +82,23 @@ export function registerPosRoutes(app: FastifyInstance) {
   // Authenticate by PIN — check stations first, then employees
   app.post<{ Body: { pin: string } }>('/api/employees/auth', (req, reply) => {
     const db = getDb();
-    const station = db.prepare('SELECT id, name, pin, category_ids FROM stations WHERE pin = ? AND is_active = 1').get(req.body.pin) as any;
-    if (station) return { ok: true, station };
-    const emp = db.prepare('SELECT id, name, role, pin, language FROM employees WHERE pin = ? AND is_active = 1').get(req.body.pin) as any;
-    if (!emp) return reply.code(401).send({ error: 'Invalid PIN' });
-    return { ok: true, employee: emp };
+    if (pinLockedOut(req.ip)) return reply.code(429).send({ error: LOCKED_OUT_MESSAGE });
+    const pin = String(req.body?.pin ?? '');
+    const station = db.prepare('SELECT id, name, pin, category_ids FROM stations WHERE pin = ? AND is_active = 1').get(pin) as any;
+    if (station) { pinSucceeded(req.ip); return { ok: true, station, token: issueToken('station', station.id, String(station.pin)) }; }
+    const emp = db.prepare('SELECT id, name, role, pin, language FROM employees WHERE pin = ? AND is_active = 1').get(pin) as any;
+    if (!emp) { pinFailed(req.ip); return reply.code(401).send({ error: 'Invalid PIN' }); }
+    pinSucceeded(req.ip);
+    // token = this device's proof of login; the app sends it with every request (see auth.ts)
+    return { ok: true, employee: emp, token: issueToken('employee', emp.id, String(emp.pin)) };
   });
 
   // Clock in
   app.post<{ Body: { pin: string } }>('/api/employees/clock-in', (req, reply) => {
     const db = getDb();
-    const emp = db.prepare('SELECT * FROM employees WHERE pin = ? AND is_active = 1').get(req.body.pin) as any;
-    if (!emp) return reply.code(401).send({ error: 'Invalid PIN' });
+    if (pinLockedOut(req.ip)) return reply.code(429).send({ error: LOCKED_OUT_MESSAGE });
+    const emp = db.prepare('SELECT * FROM employees WHERE pin = ? AND is_active = 1').get(String(req.body?.pin ?? '')) as any;
+    if (!emp) { pinFailed(req.ip); return reply.code(401).send({ error: 'Invalid PIN' }); }
     const active = db.prepare('SELECT * FROM time_entries WHERE employee_id = ? AND clock_out IS NULL').get(emp.id) as any;
     if (active) return reply.code(409).send({ error: 'Already clocked in', entry: active, employee: emp });
     const result = db.prepare('INSERT INTO time_entries (employee_id) VALUES (?)').run(emp.id);
@@ -98,8 +108,9 @@ export function registerPosRoutes(app: FastifyInstance) {
   // Clock out
   app.post<{ Body: { pin: string; tips?: number } }>('/api/employees/clock-out', (req, reply) => {
     const db = getDb();
-    const emp = db.prepare('SELECT * FROM employees WHERE pin = ? AND is_active = 1').get(req.body.pin) as any;
-    if (!emp) return reply.code(401).send({ error: 'Invalid PIN' });
+    if (pinLockedOut(req.ip)) return reply.code(429).send({ error: LOCKED_OUT_MESSAGE });
+    const emp = db.prepare('SELECT * FROM employees WHERE pin = ? AND is_active = 1').get(String(req.body?.pin ?? '')) as any;
+    if (!emp) { pinFailed(req.ip); return reply.code(401).send({ error: 'Invalid PIN' }); }
     const active = db.prepare('SELECT * FROM time_entries WHERE employee_id = ? AND clock_out IS NULL').get(emp.id) as any;
     if (!active) return reply.code(400).send({ error: 'Not clocked in' });
     db.prepare("UPDATE time_entries SET clock_out = datetime('now', 'localtime'), tips = ? WHERE id = ?")
@@ -556,8 +567,10 @@ export function registerPosRoutes(app: FastifyInstance) {
   // ============================================
   // 12. STATIONS
   // ============================================
-  app.get('/api/stations', () => {
-    return getDb().prepare('SELECT * FROM stations WHERE is_active = 1 ORDER BY name').all();
+  app.get('/api/stations', (req) => {
+    const rows = getDb().prepare('SELECT * FROM stations WHERE is_active = 1 ORDER BY name').all() as any[];
+    if (isManager(getSession(req)) || noEmployeesYet()) return rows;
+    return rows.map(({ pin, ...rest }) => rest);
   });
 
   app.get('/api/stations/all', () => {

@@ -202,6 +202,9 @@ export function registerBackupRoutes(app: FastifyInstance) {
       db.exec('COMMIT');
       return { ok: true, message: 'Cloud backup restored' };
     } catch (e: any) {
+      // Without this a restore that failed partway left its transaction open, and every
+      // order written afterwards failed until the server was restarted.
+      try { getDb().exec('ROLLBACK'); } catch {}
       return { error: e.message || 'Restore failed' };
     }
   });

@@ -89,7 +89,7 @@ export default function AdminMode() {
   const { t } = useI18n();
 
   const switchRole = () => {
-    localStorage.removeItem('role'); sessionStorage.removeItem('wm_employee');
+    localStorage.removeItem('role'); sessionStorage.removeItem('wm_employee'); sessionStorage.removeItem('wm_token');
     navigate('/');
   };
 

@@ -61,6 +61,7 @@ export default function StaffSelect() {
     }
     sessionStorage.removeItem('wm_employee');
     sessionStorage.removeItem('wm_pin');
+    sessionStorage.removeItem('wm_token');
     sessionStorage.removeItem('wm_access');
     localStorage.removeItem('role');
     navigate('/');
@@ -69,6 +70,7 @@ export default function StaffSelect() {
   const logout = () => {
     sessionStorage.removeItem('wm_employee');
     sessionStorage.removeItem('wm_pin');
+    sessionStorage.removeItem('wm_token');
     sessionStorage.removeItem('wm_access');
     localStorage.removeItem('role');
     navigate('/');

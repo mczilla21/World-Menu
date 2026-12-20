@@ -1,6 +1,9 @@
 import { useState, useEffect } from 'react';
 import { useSettings, LANGUAGE_OPTIONS } from '../../hooks/useSettings';
 import QRCode from 'qrcode';
+import { withToken } from '../../lib/authFetch';
+
+const PICK_TABLE = '__pick__';
 
 interface PackagingOption {
   id: number;
@@ -131,10 +134,29 @@ export default function SettingsManager() {
     }
   };
 
-  const generateQR = async () => {
+  // QR codes have to carry the SAME table names the floor plan uses (B1, T2, Bar3...), or
+  // a guest's order lands on a table the server screen has no tile for. These used to be
+  // plain 1..N from the "number of tables" setting regardless of what the floor plan said.
+  const [floorLabels, setFloorLabels] = useState<string[]>([]);
+  useEffect(() => {
+    fetch('/api/floor-tables').then(r => r.ok ? r.json() : []).then((rows: any[]) => {
+      const labels = rows.filter(r => r.is_active !== 0 && r.label).map(r => String(r.label));
+      setFloorLabels(labels);
+      if (labels.length > 0) setQrTable(prev => labels.includes(prev) || prev === PICK_TABLE ? prev : labels[0]);
+    }).catch(() => {});
+  }, []);
+  const qrTables = floorLabels.length > 0
+    ? floorLabels
+    : Array.from({ length: parseInt(tableCount) || 20 }, (_, i) => String(i + 1));
+  // One code for the whole room: opens the floor plan and the guest taps their own table.
+  const qrUrlFor = (table: string) => {
     const baseUrl = serverUrl || window.location.origin;
-    const url = `${baseUrl}/menu/${qrTable}`;
-    const dataUrl = await QRCode.toDataURL(url, { width: 300, margin: 2 });
+    return table === PICK_TABLE ? `${baseUrl}/customer` : `${baseUrl}/menu/${encodeURIComponent(table)}`;
+  };
+  const qrLabelFor = (table: string) => table === PICK_TABLE ? 'Pick your table' : `Table ${table}`;
+
+  const generateQR = async () => {
+    const dataUrl = await QRCode.toDataURL(qrUrlFor(qrTable), { width: 300, margin: 2 });
     setQrDataUrl(dataUrl);
   };
 
@@ -551,21 +573,22 @@ export default function SettingsManager() {
               onChange={e => setQrTable(e.target.value)}
               className="bg-slate-700 rounded-lg px-3 py-2 text-white outline-none"
             >
-              {Array.from({ length: parseInt(tableCount) || 20 }, (_, i) => (
-                <option key={i + 1} value={i + 1}>{i + 1}</option>
+              {qrTables.map(t => (
+                <option key={t} value={t}>{t}</option>
               ))}
+              <option value={PICK_TABLE}>Any table (guest picks)</option>
             </select>
           </div>
           {qrDataUrl && (
             <div className="flex flex-col items-center gap-3">
               <div className="bg-white p-3 rounded-xl">
-                <img src={qrDataUrl} alt={`QR code for table ${qrTable}`} className="w-48 h-48" />
+                <img src={qrDataUrl} alt={`QR code: ${qrLabelFor(qrTable)}`} className="w-48 h-48" />
               </div>
-              <p className="text-xs text-slate-400">Table {qrTable} &mdash; {serverUrl || window.location.origin}/menu/{qrTable}</p>
+              <p className="text-xs text-slate-400">{qrLabelFor(qrTable)} &mdash; {qrUrlFor(qrTable)}</p>
               <button
                 onClick={() => {
                   const link = document.createElement('a');
-                  link.download = `table-${qrTable}-qr.png`;
+                  link.download = `${qrTable === PICK_TABLE ? 'pick-your-table' : 'table-' + qrTable}-qr.png`;
                   link.href = qrDataUrl;
                   link.click();
                 }}
@@ -577,8 +600,6 @@ export default function SettingsManager() {
           )}
           <button
             onClick={async () => {
-              const baseUrl = serverUrl || window.location.origin;
-              const count = parseInt(tableCount) || 20;
               const printWin = window.open('', '_blank', 'width=800,height=600');
               if (!printWin) return;
               let html = '<html><head><title>Table QR Codes</title><style>body{font-family:system-ui;margin:0}' +
@@ -588,10 +609,10 @@ export default function SettingsManager() {
                 '.card h3{font-size:24px;margin:8px 0 4px}' +
                 '.card p{font-size:10px;color:#666;margin:0}' +
                 '@media print{.grid{gap:8px;padding:8px}.card{padding:8px}.card img{width:120px;height:120px}}</style></head><body><div class="grid">';
-              for (let i = 1; i <= count; i++) {
-                const url = `${baseUrl}/menu/${i}`;
+              for (const table of qrTables) {
+                const url = qrUrlFor(table);
                 const dataUrl = await QRCode.toDataURL(url, { width: 200, margin: 1 });
-                html += `<div class="card"><img src="${dataUrl}"/><h3>Table ${i}</h3><p>${url}</p></div>`;
+                html += `<div class="card"><img src="${dataUrl}"/><h3>Table ${table.replace(/[<>&]/g, '')}</h3><p>${url}</p></div>`;
               }
               html += '</div><script>window.onload=function(){window.print()}<\/script></body></html>';
               printWin.document.write(html);
@@ -725,7 +746,7 @@ export default function SettingsManager() {
         <p className="text-xs text-slate-400">Download your entire menu, settings, and history. Restore to recover from data loss or move to a new device.</p>
         <div className="flex gap-2">
           <a
-            href="/api/backup/full"
+            href={withToken('/api/backup/full')}
             download
             className="flex-1 py-3 rounded-xl text-sm font-semibold text-center bg-blue-600 hover:bg-blue-500 text-white transition-colors"
           >

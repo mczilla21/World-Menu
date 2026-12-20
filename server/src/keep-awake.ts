@@ -32,7 +32,13 @@ $ES_SYSTEM_REQUIRED = [uint32]"0x00000001"
 while ($true) { Start-Sleep -Seconds 30 }
 `.trim();
   try {
-    keepAwakeProcess = spawn('powershell', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', script], { stdio: 'ignore' });
+    // No "-WindowStyle Hidden" here, on purpose. This helper shares the server's own console
+    // window (the START.bat window), and that flag hides whatever window PowerShell is
+    // attached to -- so it made the whole World Menu window vanish a second after startup,
+    // leaving the server running where nobody could see it, read the tablet address it
+    // prints, or close it. With its output ignored the helper shows nothing anyway;
+    // windowsHide covers the case where the server was started without a console at all.
+    keepAwakeProcess = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { stdio: 'ignore', windowsHide: true });
     keepAwakeProcess.on('error', () => { keepAwakeProcess = null; });
     console.log('  Sleep prevention: ON — this computer will stay awake while the server is running.');
   } catch {

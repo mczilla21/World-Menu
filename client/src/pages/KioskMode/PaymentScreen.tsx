@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useTheme } from '../../hooks/useTheme';
+import { withToken } from '../../lib/authFetch';
 
 interface OrderItem {
   id?: number;
@@ -171,7 +172,7 @@ export default function PaymentScreen({ tableNumber, orderId, items, subtotal, c
         return;
       }
 
-      const payUrl = `/api/payments/${active}/pay?amount=${amount.toFixed(2)}&table=${encodeURIComponent(tableNumber)}`;
+      const payUrl = withToken(`/api/payments/${active}/pay?amount=${amount.toFixed(2)}&table=${encodeURIComponent(tableNumber)}`);
       const popup = window.open(payUrl, active + 'Pay' + Date.now(), 'width=440,height=520,scrollbars=yes,resizable=yes');
       if (!popup) { setProcessing(false); setError('Popup blocked — allow popups for this site.'); return; }
 

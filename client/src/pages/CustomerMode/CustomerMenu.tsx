@@ -753,7 +753,7 @@ export default function CustomerMenu() {
       {/* PIN gate */}
       {showPin && (
         <PinGate
-          pin={settings.admin_pin}
+          pinLength={Number(settings.admin_pin_length) || 0}
           onSuccess={() => {
             localStorage.removeItem('role');
             navigate('/');

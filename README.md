@@ -37,7 +37,7 @@ A customer in Japan who only speaks English can order from a Japanese menu in En
 - **No special hardware** — runs on any device with a browser
 - **SQLite database** — zero configuration, file-based
 - **WebSocket** — real-time updates across all screens
-- **PM2 ready** — auto-restart on crash, process management
+- **Self-restarting** — `START.bat` brings the server back up if it stops
 
 ## Quick Start
 
@@ -48,8 +48,8 @@ A customer in Japan who only speaks English can order from a Japanese menu in En
 ### Install & Run
 
 ```bash
-git clone https://github.com/your-repo/world-menu.git
-cd world-menu
+git clone https://github.com/mczilla21/World-Menu.git
+cd World-Menu
 npm install
 
 # Build the client
@@ -62,13 +62,15 @@ cd server && npx tsx src/index.ts
 Open **http://localhost:3000** — the setup wizard will walk you through configuration.
 
 ### Windows
-Double-click `start-worldmenu.bat`
+Double-click `INSTALL.bat` once (installs Node.js if needed, builds the app, adds a desktop
+shortcut), then `START.bat` to run it. `START.bat` restarts the server by itself if it ever
+stops, and prints the address tablets and phones should open.
 
-### Production (with auto-restart)
-```bash
-npm install -g pm2
-bash start.sh
-```
+### Who can do what
+Every device on the WiFi talks to the one computer running the server. Staff sign in with
+their PIN and get full access for their role. A device with no staff login (a guest's phone
+that scanned a table QR code) can only read the menu, place an order (which waits for a
+server to approve it), call a waiter, and see its own table's bill.
 
 ## Architecture
 
@@ -89,7 +91,8 @@ world-menu/
 │       ├── routes/             # API endpoints
 │       ├── db/                 # Database + migrations
 │       └── ws/                 # WebSocket handlers
-└── start-worldmenu.bat         # Windows launcher
+├── INSTALL.bat                 # Windows one-time setup
+└── START.bat                   # Windows launcher
 ```
 
 ## API Endpoints

@@ -32,6 +32,7 @@ import { checkForUpdate, downloadAndApplyUpdate, startUpdateChecker } from './au
 import { registerLicenseRoutes, startLicenseChecker } from './routes/license.js';
 import { startAutoBackup } from './cloud-backup.js';
 import { startKeepAwake, stopKeepAwake } from './keep-awake.js';
+import { registerAuth, pinLockedOut, pinFailed, pinSucceeded, LOCKED_OUT_MESSAGE } from './auth.js';
 
 // Picks the LAN IP tablets/phones actually reach this machine on. Plain "first non-internal
 // IPv4" (what both call sites used to do) grabs whichever adapter os.networkInterfaces()
@@ -115,6 +116,9 @@ async function start() {
     console.log(`  Restaurant: ${dbName || '(not set)'}`);
   } catch {}
 
+  // Who-is-asking check for every /api/ request -- see auth.ts
+  registerAuth(app);
+
   // Routes
   registerCategoryRoutes(app);
   registerMenuRoutes(app);
@@ -179,8 +183,10 @@ async function start() {
   function requireOwnerPin(req: any, reply: any): boolean {
     const pin = req.body?.pin;
     if (!pin) { reply.code(401).send({ error: 'Owner PIN required' }); return false; }
+    if (pinLockedOut(req.ip)) { reply.code(429).send({ error: LOCKED_OUT_MESSAGE }); return false; }
     const owner = getDb().prepare("SELECT id FROM employees WHERE pin = ? AND role = 'owner' AND is_active = 1").get(pin);
-    if (!owner) { reply.code(403).send({ error: 'Invalid owner PIN' }); return false; }
+    if (!owner) { pinFailed(req.ip); reply.code(403).send({ error: 'Invalid owner PIN' }); return false; }
+    pinSucceeded(req.ip);
     return true;
   }
 
@@ -201,6 +207,10 @@ async function start() {
 
   // Start
   await app.listen({ port: config.port, host: config.host });
+
+  // Name the window, so it's findable on the taskbar (the launcher's own title gets
+  // replaced with a generic "cmd.exe" as soon as the server process starts).
+  process.title = 'World Menu POS - Server (do not close)';
 
   // Find real local IP for tablet connections
   const localIp = await getLocalLanIp();
@@ -254,7 +264,7 @@ async function start() {
     try {
       const db = getDb();
       const stale = db.prepare(
-        "UPDATE orders SET closed = 1, status = 'finished', finished_at = COALESCE(finished_at, datetime('now', 'localtime')) WHERE closed = 0 AND status = 'active' AND created_at < datetime('now', '-48 hours')"
+        "UPDATE orders SET closed = 1, status = 'finished', finished_at = COALESCE(finished_at, datetime('now', 'localtime')) WHERE closed = 0 AND status = 'active' AND created_at < datetime('now', 'localtime', '-48 hours')"
       ).run();
       if (stale.changes > 0) console.log(`  Auto-closed ${stale.changes} stale order(s) older than 48 hours`);
     } catch {}

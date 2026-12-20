@@ -24,6 +24,11 @@ export default function ProtectedRoute({ children, allowedRoles }: Props) {
           setHasEmployees(true);
           // Check if there's a valid session
           const session = sessionStorage.getItem('wm_employee');
+          // A kitchen station logs in with its own PIN and has no employee record -- it
+          // used to be bounced straight back to the home screen here.
+          if (!session && sessionStorage.getItem('wm_station') && allowedRoles.includes('kitchen')) {
+            setAuthorized(true);
+          }
           if (session) {
             try {
               const emp = JSON.parse(session);

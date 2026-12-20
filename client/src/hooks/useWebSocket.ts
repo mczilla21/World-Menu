@@ -1,4 +1,5 @@
 import { useEffect, useRef, useCallback, useState } from 'react';
+import { getToken } from '../lib/authFetch';
 
 type MessageHandler = (data: any) => void;
 type StatusHandler = () => void;
@@ -28,7 +29,8 @@ function getOrCreateConnection(role: string): { ws: WebSocket | null; listeners:
       if (entry.ws && entry.ws.readyState <= 1) return; // Already open or connecting
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const host = window.location.host;
-      const ws = new WebSocket(`${protocol}//${host}/ws?role=${role}`);
+      const token = getToken();
+      const ws = new WebSocket(`${protocol}//${host}/ws?role=${encodeURIComponent(role)}${token ? `&token=${encodeURIComponent(token)}` : ''}`);
       entry.ws = ws;
 
       // Every open/close has to notify subscribed components, or the "connected" dot/label

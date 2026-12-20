@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { getDb } from '../db/connection.js';
 import { broadcastToRole } from '../ws/broadcast.js';
+import { localDateKey } from './orders.js';
 
 /**
  * Delivery Integration
@@ -21,8 +22,8 @@ import { broadcastToRole } from '../ws/broadcast.js';
 function generateOrderNumber(): string {
   const db = getDb();
   const prefix = (db.prepare("SELECT value FROM settings WHERE key = 'order_prefix'").get() as any)?.value || 'A';
-  const today = new Date().toISOString().slice(0, 10);
-  db.prepare("INSERT INTO order_sequence (date_key, last_number) VALUES (?, 0) ON CONFLICT(date_key) DO UPDATE SET last_number = last_number + 1").run(today);
+  const today = localDateKey();
+  db.prepare("INSERT INTO order_sequence (date_key, last_number) VALUES (?, 1) ON CONFLICT(date_key) DO UPDATE SET last_number = last_number + 1").run(today);
   const num = (db.prepare('SELECT last_number FROM order_sequence WHERE date_key = ?').get(today) as any).last_number;
   return `${prefix}${String(num).padStart(3, '0')}`;
 }

@@ -138,7 +138,7 @@ export default function MenuItemCard({ item, translatedName, translatedDesc, cur
           <div className="text-sm font-bold mt-2 flex items-center justify-between" style={{ color: themeColor }}>
             <span>
               {hasVariants && <span className="text-xs font-normal text-gray-400">From </span>}
-              {item.is_special && item.special_price != null && !hasVariants && (
+              {!!item.is_special && item.special_price != null && !hasVariants && (
                 <span className="line-through text-gray-400 font-normal mr-1">{currency}{item.price.toFixed(2)}</span>
               )}
               {currency}{displayPrice.toFixed(2)}

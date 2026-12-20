@@ -2,14 +2,24 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { getDb } from '../db/connection.js';
 import { broadcastToRole, broadcastToAll, broadcastToTable } from '../ws/broadcast.js';
 import { getPrinterSettings, printReceipt } from '../printer.js';
+import { getSession, noEmployeesYet } from '../auth.js';
+
+// Today's date on the restaurant's own clock. This used to be the UTC date, which rolls
+// over in the early evening in US time zones -- so the daily order counter reset in the
+// middle of dinner service and the same order number got handed out twice in one night.
+export function localDateKey(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
 
 function generateOrderNumber(): string {
   const db = getDb();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDateKey();
   const prefix = (db.prepare("SELECT value FROM settings WHERE key = 'order_prefix'").get() as any)?.value || 'A';
 
   // Atomic — no separate BEGIN needed, works inside or outside a transaction
-  db.prepare("INSERT INTO order_sequence (date_key, last_number) VALUES (?, 0) ON CONFLICT(date_key) DO UPDATE SET last_number = last_number + 1").run(today);
+  db.prepare("INSERT INTO order_sequence (date_key, last_number) VALUES (?, 1) ON CONFLICT(date_key) DO UPDATE SET last_number = last_number + 1").run(today);
   const num = (db.prepare('SELECT last_number FROM order_sequence WHERE date_key = ?').get(today) as any).last_number;
 
   return `${prefix}${String(num).padStart(3, '0')}`;
@@ -56,9 +66,13 @@ export function registerOrderRoutes(app: FastifyInstance) {
   }>('/api/orders', (req) => {
     const db = getDb();
     const {
-      table_number, items, source = 'server',
+      table_number, items,
       order_type = 'dine_in', customer_name = '', tip_amount = 0,
     } = req.body;
+    // Only a logged-in staff device can send an order straight to the kitchen. Anything
+    // from a device with no staff login (a guest's phone, a table tablet) is a customer
+    // order no matter what it claims to be, and waits for a server to approve it.
+    const source = (getSession(req) || noEmployeesYet()) ? (req.body.source || 'server') : 'customer';
     // Guard against a genuine double-submit (the same tap/request landing twice --
     // a network retry, a double-tap) without also swallowing a second, DIFFERENT
     // order that lands on the same table in the same window (e.g. two staff both
@@ -79,6 +93,10 @@ export function registerOrderRoutes(app: FastifyInstance) {
       if (sig(existingItems) === sig(items)) {
         return getOrderWithItems(recent.id);
       }
+    }
+    // (Merging is for staff only: a guest's items must not ride into the kitchen on the
+    // back of an order that was already approved -- theirs becomes its own pending order.)
+    if (recent && source !== 'customer') {
 
       const insertMergedItem = db.prepare(
         `INSERT INTO order_items (order_id, menu_item_id, item_name, quantity, show_in_kitchen,
@@ -176,7 +194,7 @@ export function registerOrderRoutes(app: FastifyInstance) {
     const db = getDb();
     const orderId = Number(req.params.id);
     db.prepare("UPDATE orders SET needs_approval = 0, approved_by = ?, approved_at = datetime('now', 'localtime') WHERE id = ?")
-      .run(req.body.employee_id || null, orderId);
+      .run(req.body?.employee_id || (getSession(req)?.kind === 'employee' ? getSession(req)!.id : null), orderId);
 
     const order = getOrderWithItems(orderId);
     broadcastToRole('kitchen', { type: 'NEW_ORDER', order });
@@ -347,9 +365,12 @@ export function registerOrderRoutes(app: FastifyInstance) {
   });
 
   // Update customer-facing status
-  app.patch<{ Params: { id: string }; Body: { status: string } }>('/api/orders/:id/customer-status', (req) => {
+  app.patch<{ Params: { id: string }; Body: { status?: string; customer_status?: string } }>('/api/orders/:id/customer-status', (req, reply) => {
     const db = getDb();
-    const { status } = req.body;
+    // The kitchen screen sends this as "customer_status"; this route only read "status",
+    // so "Mark Preparing" crashed here and never saved or reached the guest's screen.
+    const status = req.body?.status ?? req.body?.customer_status;
+    if (!status) return reply.code(400).send({ error: 'status required' });
     db.prepare('UPDATE orders SET customer_status = ? WHERE id = ?').run(status, req.params.id);
     const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(Number(req.params.id)) as any;
     if (order?.table_number) {

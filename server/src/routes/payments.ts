@@ -5,6 +5,12 @@ function getSetting(key: string): string {
   return (getDb().prepare("SELECT value FROM settings WHERE key = ?").get(key) as any)?.value || '';
 }
 
+// The card popup is opened by a staff screen with its login token on the URL (see auth.ts).
+// The popup's own requests back to this server need to carry the same token.
+function popupToken(req: any): string {
+  return String(req.query?.wm_token || '').replace(/[^A-Za-z0-9.]/g, '');
+}
+
 function getOrderTotal(tableNumber: string): number {
   const db = getDb();
   const orders = db.prepare(
@@ -66,6 +72,7 @@ export function registerPaymentRoutes(app: FastifyInstance) {
     const amount = String(req.query.amount || '0.00').replace(/[^0-9.]/g, '');
     const amountCents = Math.round(parseFloat(amount) * 100);
     const table = String(req.query.table || '').replace(/[^a-zA-Z0-9 \-_]/g, '');
+    const wmToken = popupToken(req);
     const currency = (getDb().prepare("SELECT value FROM settings WHERE key = 'currency_symbol'").get() as any)?.value || '$';
 
     reply.type('text/html').send(`<!DOCTYPE html>
@@ -127,7 +134,7 @@ async function pay() {
   // Create payment intent on server
   var res = await fetch('/api/payments/stripe/create', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'x-wm-token': '${wmToken}' },
     body: JSON.stringify({ amount: ${amountCents}, table_number: '${table}' })
   });
   var data = await res.json();
@@ -224,6 +231,7 @@ async function pay() {
     const amount = String(req.query.amount || '0.00').replace(/[^0-9.]/g, '');
     const amountCents = Math.round(parseFloat(amount) * 100);
     const table = String(req.query.table || '').replace(/[^a-zA-Z0-9 \-_]/g, '');
+    const wmToken = popupToken(req);
     const currency = (getDb().prepare("SELECT value FROM settings WHERE key = 'currency_symbol'").get() as any)?.value || '$';
 
     reply.type('text/html').send(`<!DOCTYPE html>
@@ -287,7 +295,7 @@ async function pay() {
     }
     var res = await fetch('/api/payments/square/create', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-wm-token': '${wmToken}' },
       body: JSON.stringify({ amount: ${amountCents}, table_number: '${table}', source_id: result.token })
     });
     var data = await res.json();
@@ -319,7 +327,10 @@ async function pay() {
 
     try {
       const { randomUUID } = await import('crypto');
-      const response = await fetch('https://connect.squareup.com/v2/payments', {
+      // Must match the card form the popup loaded: a sandbox card token is refused by the
+      // live address (and the other way round), so test mode could never complete a charge.
+      const squareBase = getSetting('sandbox_mode') === '1' ? 'https://connect.squareupsandbox.com' : 'https://connect.squareup.com';
+      const response = await fetch(`${squareBase}/v2/payments`, {
         method: 'POST',
         headers: {
           'Square-Version': '2024-01-18',
@@ -393,8 +404,7 @@ async function pay() {
       ? 'https://mypostest.helcim.com/helcim.js/version2'
       : 'https://secure.myhelcim.com/helcim.js/version2';
 
-    const amount = req.query.amount || '0.00';
-    const table = req.query.table || '';
+    const amount = String(req.query.amount || '0.00').replace(/[^0-9.]/g, '');
     const currency = (getDb().prepare("SELECT value FROM settings WHERE key = 'currency_symbol'").get() as any)?.value || '$';
 
     reply.type('text/html').send(`<!DOCTYPE html>

@@ -228,7 +228,7 @@ export default function ServerMode() {
         fetch('/api/orders/finished').then(r => r.ok ? r.json() : []),
       ]);
       const allOrders: TableOrder[] = [...activeRes, ...finishedRes];
-      const tableOrders = allOrders.filter((o: any) => String(o.table_number) === tableNum);
+      const tableOrders = allOrders.filter((o: any) => String(o.table_number) === tableNum && !o.closed);
       setTablePopup({ number: tableNum, status, total, elapsed, orders: tableOrders });
     } catch {
       setTablePopup({ number: tableNum, status, total, elapsed, orders: [] });
@@ -258,7 +258,7 @@ export default function ServerMode() {
   };
 
   const switchRole = () => {
-    localStorage.removeItem('role'); sessionStorage.removeItem('wm_employee');
+    localStorage.removeItem('role'); sessionStorage.removeItem('wm_employee'); sessionStorage.removeItem('wm_token');
     navigate('/');
   };
 

@@ -3,20 +3,38 @@ import { useState } from 'react';
 interface Props {
   onSuccess: () => void;
   onCancel: () => void;
-  pin: string;
+  /** How many digits the exit PIN has (the PIN itself never leaves the server). */
+  pinLength?: number;
 }
 
-export default function PinGate({ onSuccess, onCancel, pin }: Props) {
+// The PIN is checked by the server: it accepts the exit PIN from Admin -> Settings, or
+// any manager/owner's own PIN. (It used to be compared right here against a copy the
+// server had sent to the tablet -- and when no exit PIN was set, nothing could ever match.)
+export default function PinGate({ onSuccess, onCancel, pinLength = 0 }: Props) {
   const [entry, setEntry] = useState('');
   const [error, setError] = useState(false);
+  const [checking, setChecking] = useState(false);
 
-  const handleSubmit = () => {
-    if (entry === pin) {
-      onSuccess();
-    } else {
+  // Staff PINs are 4 digits; the exit PIN can be longer. Try at each of those lengths.
+  const maxLength = Math.max(4, pinLength);
+  const tryLengths = new Set([4, maxLength, ...(pinLength > 0 ? [pinLength] : [])]);
+
+  const check = async (value: string) => {
+    setChecking(true);
+    let ok = false;
+    try {
+      const res = await fetch('/api/auth/verify-exit-pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: value }),
+      });
+      ok = !!(await res.json()).ok;
+    } catch {}
+    setChecking(false);
+    if (ok) { onSuccess(); return; }
+    if (value.length >= maxLength) {
       setError(true);
-      setEntry('');
-      setTimeout(() => setError(false), 1500);
+      setTimeout(() => { setError(false); setEntry(''); }, 1000);
     }
   };
 
@@ -27,17 +45,10 @@ export default function PinGate({ onSuccess, onCancel, pin }: Props) {
     } else if (digit === 'back') {
       setEntry(prev => prev.slice(0, -1));
     } else {
+      if (checking || error || entry.length >= maxLength) return;
       const next = entry + digit;
       setEntry(next);
-      // Auto-submit when length matches pin
-      if (next.length === pin.length) {
-        if (next === pin) {
-          onSuccess();
-        } else {
-          setError(true);
-          setTimeout(() => { setError(false); setEntry(''); }, 1000);
-        }
-      }
+      if (tryLengths.has(next.length)) check(next);
     }
   };
 
@@ -49,7 +60,7 @@ export default function PinGate({ onSuccess, onCancel, pin }: Props) {
 
         {/* PIN display */}
         <div className={`flex justify-center gap-2 mb-6 ${error ? 'animate-shake' : ''}`}>
-          {Array.from({ length: pin.length }, (_, i) => (
+          {Array.from({ length: maxLength }, (_, i) => (
             <div
               key={i}
               className={`w-4 h-4 rounded-full transition-colors ${

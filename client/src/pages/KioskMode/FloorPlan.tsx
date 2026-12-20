@@ -82,16 +82,16 @@ export default function FloorPlan({ onSelectTable, selectedTable, showTotals = f
   const currency = settings.currency_symbol || '$';
 
   const fetchFloor = useCallback(async () => {
-    const tables = await fetch('/api/floor-tables').then(r => r.json()).catch(() => []);
+    const tables = await fetch('/api/floor-tables').then(r => r.ok ? r.json() : []).catch(() => []);
     setFloorTables(tables);
   }, []);
 
   const fetchStatus = useCallback(async () => {
     try {
       const [activeRes, finishedRes, callsRes] = await Promise.all([
-        fetch('/api/orders/active').then(r => r.json()).catch(() => []),
-        fetch('/api/orders/finished').then(r => r.json()).catch(() => []),
-        fetch('/api/service/calls').then(r => r.json()).catch(() => []),
+        fetch('/api/orders/active').then(r => r.ok ? r.json() : []).catch(() => []),
+        fetch('/api/orders/finished').then(r => r.ok ? r.json() : []).catch(() => []),
+        fetch('/api/service/calls').then(r => r.ok ? r.json() : []).catch(() => []),
       ]);
 
       const checkTables = new Set<string>(
@@ -116,6 +116,9 @@ export default function FloorPlan({ onSelectTable, selectedTable, showTotals = f
         };
       }
       for (const order of finishedRes) {
+        // The "finished" list is the order history, so it includes tables that have
+        // already paid and closed -- those must not keep the tile lit up as occupied.
+        if (order.closed) continue;
         const t = String(order.table_number);
         if (!status[t]) {
           const itemTotal = (order.items || []).reduce((s: number, i: any) => s + i.item_price * i.quantity, 0);

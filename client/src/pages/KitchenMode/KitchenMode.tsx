@@ -227,7 +227,7 @@ export default function KitchenMode() {
   };
 
   const switchRole = () => {
-    localStorage.removeItem('role'); sessionStorage.removeItem('wm_employee'); sessionStorage.removeItem('wm_station');
+    localStorage.removeItem('role'); sessionStorage.removeItem('wm_employee'); sessionStorage.removeItem('wm_token'); sessionStorage.removeItem('wm_station');
     navigate('/');
   };
 
