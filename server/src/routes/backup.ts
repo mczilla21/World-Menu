@@ -4,6 +4,7 @@ import path from 'path';
 import { config } from '../config.js';
 import { getDb } from '../db/connection.js';
 import { runBackupNow, listBackups, downloadBackup } from '../cloud-backup.js';
+import { logActivity } from '../activity.js';
 
 export function registerBackupRoutes(app: FastifyInstance) {
   // Download database backup
@@ -151,6 +152,7 @@ export function registerBackupRoutes(app: FastifyInstance) {
       }
 
       db.exec('COMMIT');
+      logActivity(req, 'backup_restored', { detail: 'From an uploaded backup file' });
       return { ok: true, message: 'Backup restored successfully' };
     } catch (e: any) {
       db.exec('ROLLBACK');
@@ -200,6 +202,7 @@ export function registerBackupRoutes(app: FastifyInstance) {
       }
 
       db.exec('COMMIT');
+      logActivity(req, 'backup_restored', { detail: `From cloud backup ${String(req.body.file).slice(0, 120)}` });
       return { ok: true, message: 'Cloud backup restored' };
     } catch (e: any) {
       // Without this a restore that failed partway left its transaction open, and every

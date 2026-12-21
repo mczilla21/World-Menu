@@ -18,10 +18,22 @@ interface Props {
   items: OrderItem[];
   subtotal: number;
   currency: string;
-  onComplete: (method: 'cash' | 'card' | 'gift_card' | 'split', amountPaid: number) => void;
+  onComplete: (method: 'cash' | 'card' | 'gift_card' | 'split', amountPaid: number, details?: PaymentDetails) => void;
   onBack: () => void;
   /** When true, enables receipt prompt flow after card payment */
   enableReceiptPrompt?: boolean;
+}
+
+/** What this screen worked out for the bill -- sent along so the server can store it. */
+export interface PaymentDetails {
+  subtotal: number;
+  discount_name: string;
+  discount_amount: number;
+  tax_amount: number;
+  tip_amount: number;
+  card_surcharge: number;
+  gift_amount: number;
+  total: number;
 }
 
 interface TaxRate { id: number; name: string; rate: number; applies_to: string; is_active: number; }
@@ -119,6 +131,18 @@ export default function PaymentScreen({ tableNumber, orderId, items, subtotal, c
   const splitRemainder = splitCents - splitBase * splitWays;
   const splitAmounts = Array.from({ length: splitWays }, (_, i) => (splitBase + (i < splitRemainder ? 1 : 0)) / 100);
 
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const detailsFor = (method: 'cash' | 'card' | 'gift_card' | 'split'): PaymentDetails => ({
+    subtotal: r2(subtotal),
+    discount_name: appliedDiscount?.name || '',
+    discount_amount: r2(discountAmount),
+    tax_amount: r2(tax),
+    tip_amount: r2(tip),
+    card_surcharge: method === 'card' ? r2(surchargeAmount) : 0,
+    gift_amount: method === 'gift_card' ? r2(cashTotal) : r2(giftCovered),
+    total: r2(method === 'card' ? cardTotal : cashTotal),
+  });
+
   const applyDiscount = async (discountId?: number) => {
     const body: any = {};
     if (discountId) body.discount_id = discountId;
@@ -142,7 +166,7 @@ export default function PaymentScreen({ tableNumber, orderId, items, subtotal, c
     setCashSubmitting(true);
     try {
       await fetch('/api/cash-drawer/transaction', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ amount: total, type: 'in' }) }).catch(() => {});
-      onComplete('cash', parseFloat(cashGiven));
+      onComplete('cash', parseFloat(cashGiven), detailsFor('cash'));
     } finally {
       setCashSubmitting(false);
     }
@@ -207,7 +231,7 @@ export default function PaymentScreen({ tableNumber, orderId, items, subtotal, c
   const handleCardPay = () => openCardPopup(total, () => {
     setCardDone(true);
     if (enableReceiptPrompt) setReceiptPrompt(true);
-    else onComplete('card', total);
+    else onComplete('card', total, detailsFor('card'));
   }, setCardError, setCardProcessing);
 
   const handleGiftRedeem = async () => {
@@ -220,7 +244,7 @@ export default function PaymentScreen({ tableNumber, orderId, items, subtotal, c
       await fetch('/api/gift-cards/redeem', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ code: giftCode.trim(), amount: due }) });
       setGiftResult({ success: true, remaining: card.balance - due });
-      setTimeout(() => onComplete('gift_card', due), 1500);
+      setTimeout(() => onComplete('gift_card', due, detailsFor('gift_card')), 1500);
     } else if (card.balance > 0) {
       // Redeem whatever's actually on the card now and let staff finish the rest with
       // Cash/Card -- this used to just stop here and redeem nothing at all.
@@ -246,7 +270,7 @@ export default function PaymentScreen({ tableNumber, orderId, items, subtotal, c
       setSplitPaid(next);
       setSplitPayingMethod(null);
       setSplitCashGiven('');
-      if (next >= splitWays) setTimeout(() => onComplete('split', cashTotal), 300);
+      if (next >= splitWays) setTimeout(() => onComplete('split', cashTotal, detailsFor('split')), 300);
     } finally {
       setSplitProcessing(false);
     }
@@ -258,7 +282,7 @@ export default function PaymentScreen({ tableNumber, orderId, items, subtotal, c
       const next = splitPaid + 1;
       setSplitPaid(next);
       setSplitPayingMethod(null);
-      if (next >= splitWays) setTimeout(() => onComplete('split', cashTotal), 300);
+      if (next >= splitWays) setTimeout(() => onComplete('split', cashTotal, detailsFor('split')), 300);
     }, setSplitError, setSplitProcessing);
   };
 
@@ -479,7 +503,7 @@ export default function PaymentScreen({ tableNumber, orderId, items, subtotal, c
                         setReceiptPrinting(true);
                         await printReceiptCopy('customer');
                         setReceiptPrinting(false);
-                        onComplete('card', total);
+                        onComplete('card', total, detailsFor('card'));
                       }}
                       disabled={receiptPrinting}
                       className="w-full py-4 rounded-2xl font-bold text-lg transition-all active:scale-[0.98] disabled:opacity-60"
@@ -488,7 +512,7 @@ export default function PaymentScreen({ tableNumber, orderId, items, subtotal, c
                       {receiptPrinting ? 'Printing...' : '\uD83D\uDDA8 Print Receipt'}
                     </button>
                     <button
-                      onClick={() => onComplete('card', total)}
+                      onClick={() => onComplete('card', total, detailsFor('card'))}
                       className="w-full py-4 rounded-2xl font-semibold text-base transition-all active:scale-[0.98]"
                       style={{ background: theme.bgCardHover, color: theme.textSecondary }}
                     >

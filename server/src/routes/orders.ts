@@ -3,6 +3,7 @@ import { getDb } from '../db/connection.js';
 import { broadcastToRole, broadcastToAll, broadcastToTable } from '../ws/broadcast.js';
 import { getPrinterSettings, printReceipt } from '../printer.js';
 import { getSession, noEmployeesYet } from '../auth.js';
+import { logActivity, summarizeItems, money } from '../activity.js';
 
 // Today's date on the restaurant's own clock. This used to be the UTC date, which rolls
 // over in the early evening in US time zones -- so the daily order counter reset in the
@@ -116,6 +117,7 @@ export function registerOrderRoutes(app: FastifyInstance) {
         throw e;
       }
       const merged = getOrderWithItems(recent.id);
+      logActivity(req, 'items_added', { table: table_number, orderId: recent.id, detail: summarizeItems(items) });
       broadcastToRole('kitchen', { type: 'ORDER_UPDATED', order: merged });
       broadcastToRole('server', { type: 'ORDER_UPDATED', order: merged });
       return merged;
@@ -129,7 +131,7 @@ export function registerOrderRoutes(app: FastifyInstance) {
     }
 
     const insertOrder = db.prepare(
-      'INSERT INTO orders (order_number, table_number, source, order_type, customer_name, tip_amount, needs_approval) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO orders (order_number, table_number, source, order_type, customer_name, tip_amount, needs_approval, employee_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
     );
     const insertItem = db.prepare(
       `INSERT INTO order_items (order_id, menu_item_id, item_name, quantity, show_in_kitchen,
@@ -142,7 +144,9 @@ export function registerOrderRoutes(app: FastifyInstance) {
     try {
       const order_number = generateOrderNumber();
       const needsApproval = (source === 'customer') ? 1 : 0;
-      const orderResult = insertOrder.run(order_number, table_number, source, order_type, customer_name, tip_amount, needsApproval);
+      const sender = getSession(req);
+      const orderResult = insertOrder.run(order_number, table_number, source, order_type, customer_name, tip_amount, needsApproval,
+        sender?.kind === 'employee' ? sender.id : null);
       orderId = Number(orderResult.lastInsertRowid);
       for (const item of items) {
         insertItem.run(orderId, item.menu_item_id, item.item_name, item.quantity,
@@ -156,6 +160,10 @@ export function registerOrderRoutes(app: FastifyInstance) {
     }
 
     const order = getOrderWithItems(orderId!);
+    logActivity(req, source === 'customer' ? 'guest_order' : 'order_sent', {
+      table: table_number, orderId: orderId!,
+      detail: `#${order.order_number}: ${summarizeItems(items)}${source === 'customer' ? ' -- waiting for approval' : ''}`,
+    });
 
     if (source === 'customer') {
       // Customer orders need server approval first
@@ -197,6 +205,7 @@ export function registerOrderRoutes(app: FastifyInstance) {
       .run(req.body?.employee_id || (getSession(req)?.kind === 'employee' ? getSession(req)!.id : null), orderId);
 
     const order = getOrderWithItems(orderId);
+    logActivity(req, 'order_approved', { table: order?.table_number, orderId, detail: `#${order?.order_number}: ${summarizeItems(order?.items || [])}` });
     broadcastToRole('kitchen', { type: 'NEW_ORDER', order });
     broadcastToRole('server', { type: 'NEW_ORDER', order });
     broadcastToTable(order.table_number, { type: 'ORDER_APPROVED', orderId });
@@ -235,7 +244,8 @@ export function registerOrderRoutes(app: FastifyInstance) {
     db.prepare("DELETE FROM order_items WHERE order_id = ?").run(orderId);
     db.prepare("DELETE FROM orders WHERE id = ?").run(orderId);
 
-    broadcastToTable(tableNum, { type: 'ORDER_REJECTED', orderId, reason: req.body.reason || 'Order declined by server' });
+    logActivity(req, 'order_rejected', { table: tableNum, orderId, detail: `#${order.order_number}: ${summarizeItems(order.items || [])}${req.body?.reason ? ' -- ' + req.body.reason : ''}` });
+    broadcastToTable(tableNum, { type: 'ORDER_REJECTED', orderId, reason: req.body?.reason || 'Order declined by server' });
 
     return { ok: true };
   });
@@ -276,7 +286,9 @@ export function registerOrderRoutes(app: FastifyInstance) {
     const item = db.prepare('SELECT * FROM order_items WHERE id = ?').get(Number(req.params.id)) as any;
     if (!item) return reply.code(404).send({ error: 'Not found' });
 
+    const parent = db.prepare('SELECT table_number, order_number FROM orders WHERE id = ?').get(item.order_id) as any;
     db.prepare('DELETE FROM order_items WHERE id = ?').run(req.params.id);
+    logActivity(req, 'item_removed', { table: parent?.table_number, orderId: item.order_id, detail: `#${parent?.order_number}: ${summarizeItems([item])}` });
 
     // Check if order is now empty
     const remaining = db.prepare('SELECT COUNT(*) as count FROM order_items WHERE order_id = ?').get(item.order_id) as any;
@@ -336,6 +348,7 @@ export function registerOrderRoutes(app: FastifyInstance) {
     db.prepare("UPDATE orders SET status = 'finished', customer_status = 'ready', finished_at = datetime('now', 'localtime') WHERE id = ? AND status = 'active'")
       .run(req.params.id);
     const order = getOrderWithItems(Number(req.params.id));
+    logActivity(req, 'order_ready', { table: order?.table_number, orderId: Number(req.params.id), detail: `#${order?.order_number}` });
     broadcastToRole('kitchen', { type: 'ORDER_FINISHED', order });
     broadcastToRole('server', { type: 'ORDER_READY', order });
     if (order?.table_number) {
@@ -475,6 +488,7 @@ export function registerOrderRoutes(app: FastifyInstance) {
     }
 
     const updated = getOrderWithItems(orderId);
+    logActivity(req, 'items_added', { table: order.table_number, orderId, detail: `#${order.order_number}: ${summarizeItems(items)}` });
     broadcastToRole('kitchen', { type: 'ORDER_UPDATED', order: updated, newItemIds });
     broadcastToRole('server', { type: 'ORDER_UPDATED', order: updated });
     return updated;
@@ -506,13 +520,23 @@ export function registerOrderRoutes(app: FastifyInstance) {
   });
 
   // Close table
-  app.post<{ Params: { tableNumber: string }; Body: { mode?: string; payment_method?: string } }>('/api/tables/:tableNumber/close', (req) => {
+  app.post<{ Params: { tableNumber: string }; Body: { mode?: string; payment_method?: string; details?: any } }>('/api/tables/:tableNumber/close', (req) => {
     const db = getDb();
     const { tableNumber } = req.params;
     const mode = req.body?.mode || 'complete';
     const paymentMethod = req.body?.payment_method || '';
 
+    // What's on the table right now, before it's closed -- for the activity record, and
+    // so the payment screen's numbers can be stored on the order.
+    const open = db.prepare('SELECT id, order_number FROM orders WHERE table_number = ? AND closed = 0 ORDER BY created_at ASC').all(tableNumber) as any[];
+    const itemsTotal = open.length === 0 ? 0 : ((db.prepare(
+      `SELECT SUM(item_price * quantity) as t FROM order_items WHERE order_id IN (${open.map(() => '?').join(',')})`
+    ).get(...open.map(o => o.id)) as any)?.t || 0);
+    const orderList = open.map(o => '#' + o.order_number).join(', ');
+    const num = (v: any) => (typeof v === 'number' && isFinite(v) && v >= 0 ? v : 0);
+
     if (mode === 'cancel') {
+      if (open.length > 0) logActivity(req, 'table_cancelled', { table: tableNumber, orderId: open[0].id, detail: `${orderList} -- items ${money(itemsTotal)}` });
       db.prepare(
         "UPDATE orders SET closed = 1, status = 'voided', is_archived = 1 WHERE table_number = ? AND closed = 0"
       ).run(tableNumber);
@@ -524,6 +548,27 @@ export function registerOrderRoutes(app: FastifyInstance) {
       db.prepare(
         "UPDATE orders SET closed = 1, status = 'finished', payment_method = ?, finished_at = COALESCE(finished_at, datetime('now', 'localtime')) WHERE table_number = ? AND closed = 0"
       ).run(paymentMethod || 'closed_without_payment', tableNumber);
+
+      // The payment screen works out discount, tax and tip; until now it never told the
+      // server, so those never reached the tax reports. Store them on the table's first
+      // order (so sums across the table stay right) and write the payment into the record.
+      const d = req.body?.details;
+      if (open.length > 0 && paymentMethod && d && typeof d === 'object') {
+        db.prepare('UPDATE orders SET discount_amount = ?, tax_amount = ?, tip_amount = ? WHERE id = ?')
+          .run(num(d.discount_amount), num(d.tax_amount), num(d.tip_amount), open[0].id);
+        const parts = [`${paymentMethod.replace('_', ' ')} ${money(num(d.total))}`, `items ${money(itemsTotal)}`];
+        if (num(d.discount_amount) > 0) parts.push(`discount "${String(d.discount_name || '').slice(0, 40)}" -${money(num(d.discount_amount))}`);
+        if (num(d.tip_amount) > 0) parts.push(`tip ${money(num(d.tip_amount))}`);
+        if (num(d.gift_amount) > 0) parts.push(`gift card ${money(num(d.gift_amount))}`);
+        logActivity(req, 'payment_taken', { table: tableNumber, orderId: open[0].id, detail: `${orderList}: ${parts.join(', ')}` });
+        if (num(d.discount_amount) > 0) {
+          logActivity(req, 'discount_applied', { table: tableNumber, orderId: open[0].id, detail: `"${String(d.discount_name || '').slice(0, 40)}" -${money(num(d.discount_amount))} on ${money(itemsTotal)}` });
+        }
+      } else if (open.length > 0 && paymentMethod) {
+        logActivity(req, 'payment_taken', { table: tableNumber, orderId: open[0].id, detail: `${orderList}: ${paymentMethod.replace('_', ' ')}, items ${money(itemsTotal)}` });
+      } else if (open.length > 0) {
+        logActivity(req, 'closed_without_payment', { table: tableNumber, orderId: open[0].id, detail: `${orderList} -- unpaid items ${money(itemsTotal)}` });
+      }
     }
 
     broadcastToAll({ type: 'TABLE_CLOSED', tableNumber });
@@ -536,16 +581,21 @@ export function registerOrderRoutes(app: FastifyInstance) {
     const id = Number(req.params.id);
     const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(id) as any;
     if (!order) return reply.code(404).send({ error: 'Order not found' });
-    const voidedBy = req.body?.employee_name || 'Unknown';
+    // Who voided it comes from the verified login, not from a name the browser sends.
+    const voidedBy = getSession(req)?.name || req.body?.employee_name || 'Unknown';
     const voidedAt = new Date().toISOString();
+    const voidedItems = db.prepare('SELECT item_name, quantity, item_price FROM order_items WHERE order_id = ?').all(id) as any[];
     db.prepare("UPDATE orders SET status = 'voided', is_archived = 1, closed = 1 WHERE id = ?").run(id);
+    logActivity(req, 'order_voided', { table: order.table_number, orderId: id, detail: `#${order.order_number}: ${summarizeItems(voidedItems)}` });
     broadcastToAll({ type: 'ORDER_UPDATED', order: getOrderWithItems(id) });
     return { ok: true, voided_by: voidedBy, voided_at: voidedAt };
   });
 
   // Settle all
-  app.post('/api/orders/clear-history', () => {
+  app.post('/api/orders/clear-history', (req) => {
     const db = getDb();
+    const openCount = (db.prepare('SELECT COUNT(*) as c FROM orders WHERE closed = 0').get() as any)?.c || 0;
+    logActivity(req, 'all_settled', { detail: `${openCount} open order(s) closed at once` });
     db.prepare(
       "UPDATE orders SET closed = 1, status = 'finished', finished_at = COALESCE(finished_at, datetime('now', 'localtime')) WHERE closed = 0 AND status = 'active'"
     ).run();
@@ -565,6 +615,7 @@ export function registerOrderRoutes(app: FastifyInstance) {
       "UPDATE orders SET closed = 0 WHERE table_number = ? AND closed = 1 AND date(created_at) = date('now', 'localtime')"
     ).run(tableNumber);
 
+    logActivity(req, 'table_reopened', { table: tableNumber });
     broadcastToAll({ type: 'TABLE_REOPENED', tableNumber });
     return { ok: true };
   });
@@ -619,6 +670,8 @@ export function registerOrderRoutes(app: FastifyInstance) {
     // Update all unclosed orders on this table to the new table
     db.prepare('UPDATE orders SET table_number = ? WHERE table_number = ? AND closed = 0').run(new_table_number, oldTable);
 
+    logActivity(req, 'table_transferred', { table: new_table_number, orderId, detail: `${oldTable} -> ${new_table_number}` });
+    logActivity(req, 'table_transferred', { table: oldTable, orderId, detail: `${oldTable} -> ${new_table_number}` });
     // Broadcast so both floor plan tiles update
     broadcastToAll({ type: 'TABLE_CLOSED', tableNumber: oldTable });
     broadcastToAll({ type: 'NEW_ORDER', order: getOrderWithItems(orderId) });

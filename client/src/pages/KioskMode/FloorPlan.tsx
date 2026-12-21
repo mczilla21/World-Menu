@@ -37,6 +37,8 @@ interface Props {
   selectedTable: string | null;
   showTotals?: boolean;
   hideHeader?: boolean;
+  /** Tables with an unsent order parked on this device -- shown with a DRAFT badge. */
+  draftTables?: Set<string>;
 }
 
 // Premium dark color scheme
@@ -74,7 +76,7 @@ function TableChairs({ type, width, height }: { type: string; width: number; hei
   );
 }
 
-export default function FloorPlan({ onSelectTable, selectedTable, showTotals = false, hideHeader = false }: Props) {
+export default function FloorPlan({ onSelectTable, selectedTable, showTotals = false, hideHeader = false, draftTables }: Props) {
   const [floorTables, setFloorTables] = useState<FloorTable[]>([]);
   const [tableStatus, setTableStatus] = useState<Record<string, TableData>>({});
   const { settings } = useSettings();
@@ -215,6 +217,11 @@ export default function FloorPlan({ onSelectTable, selectedTable, showTotals = f
         className={`active:scale-95 hover:brightness-125 ${status === 'check' ? 'animate-pulse' : ''}`}
       >
         <TableChairs type={type} width={w} height={h} />
+        {draftTables?.has(label) && (
+          <span title="Unsent items waiting" style={{ position: 'absolute', top: -7, right: -7, zIndex: 2, fontSize: 8, fontWeight: 800, background: '#f59e0b', color: '#1c1917', padding: '2px 5px', borderRadius: 6, letterSpacing: 0.5, boxShadow: '0 2px 6px rgba(0,0,0,0.5)' }}>
+            DRAFT
+          </span>
+        )}
         <span style={{ fontSize: type === 'bar' ? 11 : 15, fontWeight: 800, position: 'relative', zIndex: 1, textShadow: '0 1px 3px rgba(0,0,0,0.4)' }}>{label}</span>
         {status !== 'empty' && (
           <span style={{ fontSize: 8, fontWeight: 700, background: colors.labelBg, color: '#fff', padding: '2px 6px', borderRadius: 4, position: 'relative', zIndex: 1, marginTop: 2, letterSpacing: 0.5 }}>

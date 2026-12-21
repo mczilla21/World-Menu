@@ -19,6 +19,7 @@ import type { MenuItem, ItemVariant } from '../../hooks/useMenu';
 import { useI18n } from '../../i18n/useI18n';
 import { useMenuTranslations } from '../../hooks/useMenuTranslations';
 import { useConfirm } from '../../components/ConfirmModal';
+import LookupSheet from './LookupSheet';
 
 type View = 'table' | 'menu' | 'review' | 'history' | 'sent' | 'overview' | 'payment';
 
@@ -67,7 +68,13 @@ export default function ServerMode() {
   const navigate = useNavigate();
   const { items, categories, loading, refresh } = useMenu();
   const { settings } = useSettings();
-  const { tableNumber, cart, orderType, customerName, setTable, setExistingOrder, setOrderType, setCustomerName, addItem, addSimpleItem, removeItem, incrementItem, updateItemNote, clearCart, submitOrder } = useOrderStore();
+  const { tableNumber, cart, orderType, customerName, setTable, setExistingOrder, setOrderType, setCustomerName, addItem, addSimpleItem, removeItem, incrementItem, updateItemNote, clearCart, submitOrder, drafts, park, switchTo } = useOrderStore();
+  const [lookup, setLookup] = useState<null | 'tables' | 'menu'>(null);
+
+  // Tables with an unsent order waiting on this device (parked, or being worked on now).
+  const draftTables = new Set<string>(Object.keys(drafts).filter(k => k.startsWith('t:')).map(k => k.slice(2)));
+  if (orderType === 'dine_in' && tableNumber && cart.length > 0) draftTables.add(tableNumber);
+  const toGoDraft = !!drafts.togo || (orderType !== 'dine_in' && cart.length > 0);
   const { t } = useI18n();
   const { itemName: tItem } = useMenuTranslations();
   const confirm = useConfirm();
@@ -75,9 +82,12 @@ export default function ServerMode() {
   // Restore the in-progress table into the (otherwise reload-wiped) order store,
   // once, on mount -- only meaningful when we actually landed back on 'menu'.
   useEffect(() => {
+    if (saved?.view === 'menu' && saved?.orderType && saved.orderType !== 'dine_in' && !saved?.tableNumber) {
+      switchTo('', saved.orderType as any);   // was in the middle of a to-go order
+    }
     if (saved?.view === 'menu' && saved?.tableNumber) {
-      setTable(saved.tableNumber);
-      setOrderType((saved.orderType || 'dine_in') as any);
+      // switchTo also brings back that table's unsent items, which are saved separately.
+      switchTo(saved.tableNumber, (saved.orderType || 'dine_in') as any);
       fetch(`/api/orders/table/${encodeURIComponent(saved.tableNumber)}/current`)
         .then(res => res.ok ? res.json() : null)
         .then(order => { if (order && order.id) setExistingOrder(order.id); })
@@ -148,9 +158,18 @@ export default function ServerMode() {
 
   useWebSocket('server', handleWsMessage);
 
+  // A "customize this dish" popup belongs to the table it was opened on. If the server
+  // leaves that table or that screen, close it -- otherwise finishing it later would
+  // drop the dish onto whichever table is open by then.
+  useEffect(() => {
+    setBuilderTarget(null);
+    setVariantTarget(null);
+  }, [tableNumber, orderType, view]);
+
   const handleTableSelect = async (t: string) => {
-    setOrderType('dine_in');
-    setTable(t);
+    // Parks whatever was in progress under ITS table, and picks up this table's own
+    // unsent order if there is one -- items can't follow the server to the wrong table.
+    switchTo(t, 'dine_in');
     try {
       const res = await fetch(`/api/orders/table/${encodeURIComponent(t)}/current`);
       if (res.ok) {
@@ -168,10 +187,8 @@ export default function ServerMode() {
   };
 
   const handleToGoOrder = () => {
-    setOrderType('takeout');
-    setTable('');
+    switchTo('', 'takeout');
     setExistingOrder(null);
-    setCustomerName('');
     setView('menu');
   };
 
@@ -265,12 +282,10 @@ export default function ServerMode() {
   const handleBack = async () => {
     if (view === 'review') setView('menu');
     else if (view === 'menu') {
-      if (cart.length > 0) {
-        const ok = await confirm({ title: 'Leave?', message: 'Cart will be cleared.', confirmText: 'Leave', danger: true });
-        if (ok) { clearCart(); setView('table'); }
-      } else {
-        setView('table');
-      }
+      // Used to offer to throw the order away. Now it's just set aside for this table --
+      // the tile shows DRAFT and tapping it brings the order straight back.
+      park();
+      setView('table');
     }
     else if (view === 'table') { navigate(sessionStorage.getItem('wm_employee') ? '/staff-select' : '/'); return; }
     else if (view === 'sent') { clearCart(); setView('table'); }
@@ -336,11 +351,14 @@ export default function ServerMode() {
               <button onClick={handleToGoOrder} className="px-4 py-2.5 rounded-xl text-sm font-bold text-white transition-colors hover:brightness-110" style={{ background: t_.orange }}>
                 🛍 To-Go
               </button>
-              <button onClick={() => setView('table')} className="px-4 py-2.5 rounded-xl text-sm font-bold text-white transition-colors hover:brightness-110" style={{ background: t_.info }}>
+              <button onClick={() => { park(); setView('table'); }} className="px-4 py-2.5 rounded-xl text-sm font-bold text-white transition-colors hover:brightness-110" style={{ background: t_.info }}>
                 🗺 Tables
               </button>
               <button onClick={() => setView('history')} className={`px-4 py-2.5 rounded-xl text-sm font-bold transition-colors ${view === 'history' ? 'bg-slate-600 text-white' : 'bg-slate-700 hover:bg-slate-600 text-slate-300'}`}>
                 📋 Orders
+              </button>
+              <button onClick={() => setLookup('menu')} className="px-4 py-2.5 rounded-xl text-sm font-bold bg-violet-600 hover:bg-violet-500 text-white transition-colors">
+                🔍 Look up
               </button>
               <LangToggle />
             </div>
@@ -354,10 +372,13 @@ export default function ServerMode() {
           <div className="absolute top-3 left-3 right-3 z-10 flex items-center justify-between pointer-events-none">
             <div className="flex gap-2 pointer-events-auto">
               <button onClick={handleToGoOrder} className="px-3 py-2 rounded-xl text-xs font-bold text-white shadow-lg transition-colors hover:brightness-110" style={{ background: t_.orange }}>
-                🛍 To-Go
+                🛍 To-Go{toGoDraft ? ' •' : ''}
               </button>
               <button onClick={() => setView('history')} className="px-3 py-2 rounded-xl text-xs font-bold bg-slate-700/90 hover:bg-slate-600 text-slate-200 shadow-lg transition-colors backdrop-blur-sm">
                 📋 Orders
+              </button>
+              <button onClick={() => setLookup('tables')} className="px-3 py-2 rounded-xl text-xs font-bold bg-violet-600 hover:bg-violet-500 text-white shadow-lg transition-colors">
+                🔍 Look up
               </button>
               <div className="pointer-events-auto"><LangToggle /></div>
               <div className="pointer-events-auto"><ApprovalBadge /></div>
@@ -383,6 +404,7 @@ export default function ServerMode() {
             selectedTable={tablePopup?.number || null}
             showTotals={isManager}
             hideHeader
+            draftTables={draftTables}
           />
         )}
         {view === 'menu' && (
@@ -402,10 +424,20 @@ export default function ServerMode() {
             {/* Order summary sidebar */}
             {cart.length > 0 && (
               <div className="w-[200px] shrink-0 bg-slate-800 border-l border-slate-700/50 flex flex-col overflow-hidden">
-                <div className="px-3 py-2 border-b border-slate-700/50 text-center">
+                <div className="px-3 py-2 border-b border-slate-700/50 flex items-center justify-between">
                   <span className="text-xs font-bold text-white">
                     {orderType === 'dine_in' ? `Table ${tableNumber}` : 'To-Go'}
+                    <span className="ml-1.5 text-[9px] font-bold text-amber-300">NOT SENT</span>
                   </span>
+                  <button
+                    onClick={async () => {
+                      const ok = await confirm({ title: 'Discard these items?', message: 'Nothing here has been sent to the kitchen yet. This clears the unsent items for this table only.', confirmText: 'Discard', danger: true });
+                      if (ok) cart.forEach(c => removeItem(c.id));
+                    }}
+                    className="text-[10px] text-slate-500 hover:text-red-400"
+                  >
+                    Discard
+                  </button>
                 </div>
                 <div className="flex-1 overflow-auto px-2 py-2 space-y-1">
                   {cart.map((c) => (
@@ -493,6 +525,16 @@ export default function ServerMode() {
           item={variantTarget}
           onSelect={(v) => handleVariantSelect(variantTarget, v)}
           onClose={() => setVariantTarget(null)}
+        />
+      )}
+
+      {lookup && (
+        <LookupSheet
+          initialTab={lookup}
+          items={items}
+          currency={currency}
+          draftTables={draftTables}
+          onClose={() => setLookup(null)}
         />
       )}
 
@@ -650,7 +692,10 @@ function ServerPaymentView({ tableNumber, onDone }: { tableNumber: string; onDon
           fetch('/api/orders/finished').then(r => r.ok ? r.json() : []),
         ]);
         const allOrders = [...activeRes, ...finishedRes];
-        const tableOrders = allOrders.filter((o: any) => String(o.table_number) === tableNumber);
+        // "finished" is the order history and includes orders that already paid and closed.
+        // Without the !closed check, this table's earlier (paid) orders could be added
+        // onto the bill being paid now.
+        const tableOrders = allOrders.filter((o: any) => String(o.table_number) === tableNumber && !o.closed);
         if (tableOrders.length > 0) setOrderId(tableOrders[0].id);
         const allItems = tableOrders.flatMap((o: any) => (o.items || []).map((i: any) => ({
           id: i.id, item_name: i.item_name, variant_name: i.variant_name || '',
@@ -674,12 +719,14 @@ function ServerPaymentView({ tableNumber, onDone }: { tableNumber: string; onDon
       subtotal={subtotal}
       currency={currency}
       enableReceiptPrompt={true}
-      onComplete={async (method, amount) => {
+      onComplete={async (method, amount, details) => {
         try {
           await fetch(`/api/tables/${encodeURIComponent(tableNumber)}/close`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ mode: 'complete', payment_method: method }),
+            // details = the discount / tax / tip the payment screen worked out, so they
+            // reach the reports and the activity record instead of vanishing here.
+            body: JSON.stringify({ mode: 'complete', payment_method: method, details }),
           });
         } catch {}
         onDone();

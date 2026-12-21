@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { getDb } from '../db/connection.js';
 import { broadcastToAll } from '../ws/broadcast.js';
 import { autoTranslateItem } from '../auto-translate.js';
+import { logActivity } from '../activity.js';
 
 function enrichItems(items: any[]) {
   const db = getDb();
@@ -106,6 +107,7 @@ export function registerMenuRoutes(app: FastifyInstance) {
         .run(name, category_id, is_active, sort_order, price, description, image, tags,
           is_popular, prep_time_minutes, is_special, special_price, serves, is_alcohol, ingredients, req.params.id);
 
+      if (is_active !== existing.is_active) logActivity(req, is_active ? 'item_un86' : 'item_86', { detail: name });
       broadcastToAll({ type: 'MENU_UPDATED' });
       const item = db.prepare(`
         SELECT m.*, c.name as category_name, c.show_in_kitchen as category_show_in_kitchen

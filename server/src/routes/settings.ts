@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { getDb } from '../db/connection.js';
 import { broadcastToAll } from '../ws/broadcast.js';
+import { logActivity } from '../activity.js';
 import { getSession, isManager, settingsFor, pinLockedOut, pinFailed, pinSucceeded, LOCKED_OUT_MESSAGE } from '../auth.js';
 
 let settingsCache: Record<string, string> | null = null;
@@ -42,6 +43,7 @@ export function registerSettingsRoutes(app: FastifyInstance) {
     if (req.params.key === 'session_secret') return reply.code(400).send({ error: 'Not a setting' });
     const db = getDb();
     db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(req.params.key, req.body.value);
+    logActivity(req, 'settings_changed', { detail: req.params.key });   // which setting, never its value (some are keys)
     settingsCache = null;
     broadcastToAll({ type: 'SETTINGS_UPDATED' });
     return { ok: true };
@@ -56,6 +58,7 @@ export function registerSettingsRoutes(app: FastifyInstance) {
       if (key === 'pin' || key === 'session_secret' || key === 'admin_pin_length') continue; // not real settings
       upsert.run(key, value);
     }
+    logActivity(req, 'settings_changed', { detail: Object.keys(req.body).filter(k => k !== 'pin').join(', ').slice(0, 300) });
     settingsCache = null;
     broadcastToAll({ type: 'SETTINGS_UPDATED' });
     return { ok: true };

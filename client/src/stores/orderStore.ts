@@ -15,7 +15,48 @@ export interface CartItem {
   combo_slot_label: string;
 }
 
+// An unsent order that's been set aside for one table (or for the to-go counter).
+export interface Draft {
+  cart: CartItem[];
+  currentCustomer: number;
+  customerCount: number;
+  customerName: string;
+}
+
+type OrderType = 'dine_in' | 'takeout' | 'pickup';
+
+/** Which parking spot an unsent order belongs to: one per table, plus one for to-go. */
+export const draftKey = (orderType: string, table: string) =>
+  orderType === 'dine_in' ? (table ? `t:${table}` : '') : 'togo';
+
+// Parked orders survive a page reload (sessionStorage), same as the login does.
+const DRAFTS_KEY = 'wm_order_drafts';
+function loadDrafts(): Record<string, Draft> {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(DRAFTS_KEY) || '{}');
+    const out: Record<string, Draft> = {};
+    for (const [k, d] of Object.entries(raw as Record<string, Draft>)) {
+      if (d && Array.isArray(d.cart) && d.cart.length > 0) out[k] = d;
+    }
+    return out;
+  } catch { return {}; }
+}
+
+const BLANK = { cart: [] as CartItem[], tableNumber: '', existingOrderId: null as number | null, currentCustomer: 1, customerCount: 1, orderType: 'dine_in' as OrderType, customerName: '' };
+
 interface OrderStore {
+  /**
+   * Unsent orders set aside per table. There used to be ONE unsent order for the whole
+   * device: a server interrupted mid-order who opened a different table carried the
+   * first table's items along, and Send put them on the wrong table. Now leaving a
+   * table parks its order here, and coming back picks it up again.
+   */
+  drafts: Record<string, Draft>;
+  /** Set the current order aside (if it has anything in it) and clear the working slate. */
+  park: () => void;
+  /** Park whatever is in progress, then open this table (or to-go) with its own parked order, if any. */
+  switchTo: (table: string, orderType: OrderType) => void;
+  discardDraft: (key: string) => void;
   tableNumber: string;
   existingOrderId: number | null;
   currentCustomer: number;
@@ -39,6 +80,39 @@ interface OrderStore {
 }
 
 export const useOrderStore = create<OrderStore>((set, get) => ({
+  drafts: loadDrafts(),
+
+  park: () => {
+    const { cart, tableNumber, orderType, currentCustomer, customerCount, customerName } = get();
+    const key = draftKey(orderType, tableNumber);
+    const drafts = { ...get().drafts };
+    if (key) {
+      if (cart.length > 0) drafts[key] = { cart, currentCustomer, customerCount, customerName };
+      else delete drafts[key];
+    }
+    set({ ...BLANK, drafts });
+  },
+
+  switchTo: (table, orderType) => {
+    const cur = get();
+    const newKey = draftKey(orderType, table);
+    if (newKey && newKey === draftKey(cur.orderType, cur.tableNumber)) return;   // already there
+    get().park();
+    const drafts = { ...get().drafts };
+    const d = newKey ? drafts[newKey] : undefined;
+    if (newKey) delete drafts[newKey];
+    set({
+      ...BLANK, drafts, tableNumber: table, orderType,
+      ...(d ? { cart: d.cart, currentCustomer: d.currentCustomer, customerCount: d.customerCount, customerName: d.customerName } : {}),
+    });
+  },
+
+  discardDraft: (key) => {
+    const drafts = { ...get().drafts };
+    delete drafts[key];
+    set({ drafts });
+  },
+
   tableNumber: '',
   existingOrderId: null,
   currentCustomer: 1,
@@ -177,3 +251,16 @@ export const useOrderStore = create<OrderStore>((set, get) => ({
     }
   },
 }));
+
+// Keep sessionStorage in step with every change -- the order being worked on right now is
+// saved under its own table too, so a reload (or a dead battery swap) loses nothing.
+useOrderStore.subscribe((s) => {
+  try {
+    const all: Record<string, Draft> = { ...s.drafts };
+    const key = draftKey(s.orderType, s.tableNumber);
+    if (key && s.cart.length > 0) {
+      all[key] = { cart: s.cart, currentCustomer: s.currentCustomer, customerCount: s.customerCount, customerName: s.customerName };
+    }
+    sessionStorage.setItem(DRAFTS_KEY, JSON.stringify(all));
+  } catch {}
+});

@@ -32,6 +32,7 @@ import { checkForUpdate, downloadAndApplyUpdate, startUpdateChecker } from './au
 import { registerLicenseRoutes, startLicenseChecker } from './routes/license.js';
 import { startAutoBackup } from './cloud-backup.js';
 import { startKeepAwake, stopKeepAwake } from './keep-awake.js';
+import { registerActivityRoutes, logActivity } from './activity.js';
 import { registerAuth, pinLockedOut, pinFailed, pinSucceeded, LOCKED_OUT_MESSAGE } from './auth.js';
 
 // Picks the LAN IP tablets/phones actually reach this machine on. Plain "first non-internal
@@ -138,6 +139,7 @@ async function start() {
   registerFloorPlanRoutes(app);
   registerTaxReportRoutes(app);
   registerLicenseRoutes(app);
+  registerActivityRoutes(app);
   registerWebSocket(app);
 
   // Version & update check
@@ -157,7 +159,8 @@ async function start() {
     return checkForUpdate();
   });
 
-  app.post('/api/apply-update', async () => {
+  app.post('/api/apply-update', async (req) => {
+    logActivity(req, 'update_applied');
     return downloadAndApplyUpdate();
   });
 
@@ -174,7 +177,8 @@ async function start() {
     return getDb().prepare('SELECT * FROM daily_logs ORDER BY date DESC LIMIT 30').all();
   });
 
-  app.post('/api/daily-reset', () => {
+  app.post('/api/daily-reset', (req) => {
+    logActivity(req, 'day_closed');
     runDailyReset();
     return { ok: true };
   });
@@ -201,6 +205,9 @@ async function start() {
     db.exec('DELETE FROM service_calls');
     db.exec('DELETE FROM cash_drawer_sessions');
     db.exec('DELETE FROM refunds');
+    // Test activity goes with the test sales; the wipe itself is the first line of the new record.
+    db.exec('DELETE FROM activity_log');
+    logActivity(req, 'data_reset', { detail: 'Orders, time entries, cash sessions, refunds and the activity record cleared' });
     broadcastToAll({ type: 'HISTORY_CLEARED' });
     return { ok: true, message: 'All financial data cleared' };
   });

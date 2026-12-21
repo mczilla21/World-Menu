@@ -12,6 +12,7 @@ const LicenseManager = lazy(() => import('./LicenseManager'));
 const ReportsDashboard = lazy(() => import('./ReportsDashboard'));
 const TaxReports = lazy(() => import('./TaxReports'));
 const FloorPlanEditor = lazy(() => import('./FloorPlanEditor'));
+const ActivityLog = lazy(() => import('./ActivityLog'));
 
 // Lazy-load individual POS managers directly (no more PosManager wrapper duplication)
 const EmployeeManager = lazy(() => import('./pos/EmployeeManager'));
@@ -48,6 +49,7 @@ const sections: { key: Section; label: string; icon: string; color: string; acti
     key: 'team', label: 'Team', icon: '👥', color: '#dbeafe', activeColor: '#3b82f6',
     subtabs: [
       { key: 'employees', label: 'Employees & Time', emoji: '👥', color: '#3b82f6' },
+      { key: 'activity', label: 'Activity record', emoji: '🕵️', color: '#b45309' },
       { key: 'stations', label: 'Stations', emoji: '📺', color: '#8b5cf6' },
       { key: 'schedules', label: 'Schedules', emoji: '🕐', color: '#6366f1' },
       { key: 'customers', label: 'Customers', emoji: '⭐', color: '#0ea5e9' },
@@ -182,6 +184,7 @@ export default function AdminMode() {
 
           {/* Team */}
           {subTab === 'employees' && <EmployeeManager />}
+          {subTab === 'activity' && <ActivityLog />}
           {subTab === 'stations' && <StationManager />}
           {subTab === 'schedules' && <ScheduleManager />}
           {subTab === 'customers' && <CustomerManager />}

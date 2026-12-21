@@ -1,6 +1,8 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { getDb } from '../db/connection.js';
 import { broadcastToAll } from '../ws/broadcast.js';
+import { logActivity, money } from '../activity.js';
+import { localDateKey } from './orders.js';
 import { issueToken, getSession, isManager, noEmployeesYet, pinLockedOut, pinFailed, pinSucceeded, LOCKED_OUT_MESSAGE } from '../auth.js';
 
 export function registerPosRoutes(app: FastifyInstance) {
@@ -26,6 +28,7 @@ export function registerPosRoutes(app: FastifyInstance) {
     const existing = db.prepare('SELECT id FROM employees WHERE pin = ? AND is_active = 1').get(pin) as any;
     if (existing) return reply.code(409).send({ error: 'PIN already taken, pick another' });
     const result = db.prepare('INSERT INTO employees (name, pin, role, hourly_rate, language) VALUES (?, ?, ?, ?, ?)').run(name, pin, role, hourly_rate, language);
+    logActivity(req, 'employee_changed', { detail: `Added ${name} (${role})` });
     return db.prepare('SELECT * FROM employees WHERE id = ?').get(result.lastInsertRowid);
   });
 
@@ -42,6 +45,15 @@ export function registerPosRoutes(app: FastifyInstance) {
     db.prepare('UPDATE employees SET name=?, pin=?, role=?, hourly_rate=?, is_active=?, language=? WHERE id=?')
       .run(b.name ?? existing.name, newPin, b.role ?? existing.role,
         b.hourly_rate ?? existing.hourly_rate, b.is_active ?? existing.is_active, b.language ?? existing.language ?? '', req.params.id);
+    {
+      const changed: string[] = [];
+      if (b.name !== undefined && b.name !== existing.name) changed.push(`name -> ${b.name}`);
+      if (newPin !== existing.pin) changed.push('PIN changed');
+      if (b.role !== undefined && b.role !== existing.role) changed.push(`role ${existing.role} -> ${b.role}`);
+      if (b.hourly_rate !== undefined && b.hourly_rate !== existing.hourly_rate) changed.push('pay rate changed');
+      if (b.is_active !== undefined && b.is_active !== existing.is_active) changed.push(b.is_active ? 'reactivated' : 'deactivated');
+      if (changed.length) logActivity(req, 'employee_changed', { detail: `${existing.name}: ${changed.join(', ')}` });
+    }
     return db.prepare('SELECT * FROM employees WHERE id = ?').get(req.params.id);
   });
 
@@ -50,8 +62,9 @@ export function registerPosRoutes(app: FastifyInstance) {
     const db = getDb();
     const id = Number(req.params.id);
     if (isNaN(id)) return reply.code(400).send({ error: 'Invalid ID' });
-    const emp = db.prepare('SELECT id FROM employees WHERE id = ?').get(id) as any;
+    const emp = db.prepare('SELECT id, name FROM employees WHERE id = ?').get(id) as any;
     if (!emp) return reply.code(404).send({ error: 'Employee not found' });
+    logActivity(req, 'employee_changed', { detail: `Removed ${emp.name}` });
 
     // Check sandbox mode — in sandbox, always force delete
     const sandbox = (db.prepare("SELECT value FROM settings WHERE key = 'sandbox_mode'").get() as any)?.value === '1';
@@ -85,10 +98,17 @@ export function registerPosRoutes(app: FastifyInstance) {
     if (pinLockedOut(req.ip)) return reply.code(429).send({ error: LOCKED_OUT_MESSAGE });
     const pin = String(req.body?.pin ?? '');
     const station = db.prepare('SELECT id, name, pin, category_ids FROM stations WHERE pin = ? AND is_active = 1').get(pin) as any;
-    if (station) { pinSucceeded(req.ip); return { ok: true, station, token: issueToken('station', station.id, String(station.pin)) }; }
+    if (station) {
+      pinSucceeded(req.ip);
+      (req as any).session = { kind: 'station', id: station.id, name: station.name, role: 'kitchen' };
+      logActivity(req, 'login');
+      return { ok: true, station, token: issueToken('station', station.id, String(station.pin)) };
+    }
     const emp = db.prepare('SELECT id, name, role, pin, language FROM employees WHERE pin = ? AND is_active = 1').get(pin) as any;
     if (!emp) { pinFailed(req.ip); return reply.code(401).send({ error: 'Invalid PIN' }); }
     pinSucceeded(req.ip);
+    (req as any).session = { kind: 'employee', id: emp.id, name: emp.name, role: emp.role };
+    logActivity(req, 'login');
     // token = this device's proof of login; the app sends it with every request (see auth.ts)
     return { ok: true, employee: emp, token: issueToken('employee', emp.id, String(emp.pin)) };
   });
@@ -166,6 +186,15 @@ export function registerPosRoutes(app: FastifyInstance) {
     db.prepare('UPDATE order_items SET item_name=?, item_price=?, quantity=?, notes=? WHERE id=?')
       .run(b.item_name ?? existing.item_name, b.item_price ?? existing.item_price,
         b.quantity ?? existing.quantity, b.notes ?? existing.notes, req.params.id);
+    {
+      const parent = db.prepare('SELECT table_number, order_number FROM orders WHERE id = ?').get(existing.order_id) as any;
+      const changed: string[] = [];
+      if (b.item_price !== undefined && b.item_price !== existing.item_price) changed.push(`price ${money(existing.item_price)} -> ${money(b.item_price)}`);
+      if (b.quantity !== undefined && b.quantity !== existing.quantity) changed.push(`qty ${existing.quantity} -> ${b.quantity}`);
+      if (b.item_name !== undefined && b.item_name !== existing.item_name) changed.push(`renamed to ${b.item_name}`);
+      if (b.notes !== undefined && b.notes !== existing.notes) changed.push('note changed');
+      if (changed.length) logActivity(req, 'item_edited', { table: parent?.table_number, orderId: existing.order_id, detail: `#${parent?.order_number} ${existing.item_name}: ${changed.join(', ')}` });
+    }
     return { ok: true };
   });
 
@@ -174,8 +203,8 @@ export function registerPosRoutes(app: FastifyInstance) {
     const db = getDb();
     const b = req.body;
     const prefix = (db.prepare("SELECT value FROM settings WHERE key = 'order_prefix'").get() as any)?.value || 'A';
-    const today = new Date().toISOString().slice(0, 10);
-    db.prepare("INSERT INTO order_sequence (date_key, last_number) VALUES (?, 0) ON CONFLICT(date_key) DO UPDATE SET last_number = last_number + 1").run(today);
+    const today = localDateKey();
+    db.prepare("INSERT INTO order_sequence (date_key, last_number) VALUES (?, 1) ON CONFLICT(date_key) DO UPDATE SET last_number = last_number + 1").run(today);
     const num = (db.prepare('SELECT last_number FROM order_sequence WHERE date_key = ?').get(today) as any).last_number;
     const orderNumber = prefix + String(num).padStart(3, '0');
 
@@ -189,12 +218,15 @@ export function registerPosRoutes(app: FastifyInstance) {
       insertItem.run(orderId, item.item_name, item.quantity, item.item_price, item.notes || '');
     }
 
+    logActivity(req, 'manual_order', { table: b.table_number || 'MANUAL', orderId, detail: `#${orderNumber}: ${b.items.map(i => `${i.quantity}x ${i.item_name}`).join(', ').slice(0, 200)} (${money(b.items.reduce((s, i) => s + i.item_price * i.quantity, 0))})` });
     return { ok: true, order_id: orderId, order_number: orderNumber };
   });
 
   // Void an order (mark as voided, don't delete — keeps audit trail)
   app.delete<{ Params: { id: string } }>('/api/orders/:id/delete', (req) => {
     const db = getDb();
+    const target = db.prepare('SELECT table_number, order_number FROM orders WHERE id = ?').get(Number(req.params.id)) as any;
+    if (target) logActivity(req, 'order_voided', { table: target.table_number, orderId: Number(req.params.id), detail: `#${target.order_number} (from Admin)` });
     db.prepare("UPDATE orders SET status = 'voided', is_archived = 1 WHERE id = ?").run(req.params.id);
     return { ok: true };
   });
@@ -254,6 +286,7 @@ export function registerPosRoutes(app: FastifyInstance) {
     db.prepare('UPDATE orders SET discount_id = ?, discount_amount = ? WHERE id = ?')
       .run(discount.id, discountAmount, order.id);
     db.prepare('UPDATE discounts SET used_count = used_count + 1 WHERE id = ?').run(discount.id);
+    logActivity(req, 'discount_applied', { table: order.table_number, orderId: order.id, detail: `"${discount.name}" -${money(discountAmount)} on ${money(subtotal)}` });
 
     return { ok: true, discount_amount: discountAmount };
   });
@@ -266,7 +299,12 @@ export function registerPosRoutes(app: FastifyInstance) {
     const b = req.body;
     const result = db.prepare(
       'INSERT INTO refunds (order_id, order_item_id, amount, reason, type, employee_id) VALUES (?, ?, ?, ?, ?, ?)'
-    ).run(b.order_id, b.order_item_id || null, b.amount, b.reason, b.type || 'refund', b.employee_id || null);
+    ).run(b.order_id, b.order_item_id || null, b.amount, b.reason, b.type || 'refund',
+      (getSession(req)?.kind === 'employee' ? getSession(req)!.id : null) ?? b.employee_id ?? null);
+    {
+      const target = db.prepare('SELECT table_number, order_number FROM orders WHERE id = ?').get(b.order_id) as any;
+      logActivity(req, 'refund', { table: target?.table_number, orderId: b.order_id, detail: `#${target?.order_number || b.order_id}: ${money(b.amount)} -- ${String(b.reason || '').slice(0, 120)}` });
+    }
     return db.prepare('SELECT * FROM refunds WHERE id = ?').get(result.lastInsertRowid);
   });
 
@@ -312,7 +350,8 @@ export function registerPosRoutes(app: FastifyInstance) {
     const active = db.prepare('SELECT * FROM cash_drawer_sessions WHERE closed_at IS NULL').get() as any;
     if (active) return reply.code(409).send({ error: 'Drawer already open', session: active });
     const result = db.prepare('INSERT INTO cash_drawer_sessions (employee_id, starting_amount) VALUES (?, ?)')
-      .run(req.body.employee_id || null, req.body.starting_amount);
+      .run((getSession(req)?.kind === 'employee' ? getSession(req)!.id : null) ?? req.body.employee_id ?? null, req.body.starting_amount);
+    logActivity(req, 'cash_drawer', { detail: `Opened with ${money(req.body.starting_amount)}` });
     return db.prepare('SELECT * FROM cash_drawer_sessions WHERE id = ?').get(result.lastInsertRowid);
   });
 
@@ -326,6 +365,7 @@ export function registerPosRoutes(app: FastifyInstance) {
 
     db.prepare("UPDATE cash_drawer_sessions SET closed_at = datetime('now', 'localtime'), ending_amount = ?, expected_amount = ?, over_short = ?, notes = ? WHERE id = ?")
       .run(req.body.ending_amount, expected, overShort, req.body.notes || '', active.id);
+    logActivity(req, 'cash_drawer', { detail: `Closed: counted ${money(req.body.ending_amount)}, expected ${money(expected)}, ${overShort === 0 ? 'even' : (overShort > 0 ? 'over ' : 'short ') + money(Math.abs(overShort))}` });
 
     return db.prepare('SELECT * FROM cash_drawer_sessions WHERE id = ?').get(active.id);
   });
@@ -527,6 +567,7 @@ export function registerPosRoutes(app: FastifyInstance) {
     const result = db.prepare(
       'INSERT INTO gift_cards (code, balance, original_amount, customer_name) VALUES (?, ?, ?, ?)'
     ).run(code, req.body.amount, req.body.amount, req.body.customer_name || '');
+    logActivity(req, 'gift_card_created', { detail: `${code} for ${money(req.body.amount)}` });
     return db.prepare('SELECT * FROM gift_cards WHERE id = ?').get(result.lastInsertRowid);
   });
 
@@ -543,6 +584,7 @@ export function registerPosRoutes(app: FastifyInstance) {
       .run(amount, code, amount);
     if (result.changes === 0) return reply.code(400).send({ error: 'Insufficient balance or card not found' });
     const updated = db.prepare('SELECT balance FROM gift_cards WHERE code = ? AND is_active = 1').get(code) as any;
+    logActivity(req, 'gift_card_redeemed', { detail: `${code}: ${money(amount)} used, ${money(updated?.balance ?? 0)} left` });
     return { ok: true, remaining: updated?.balance ?? 0 };
   });
 
