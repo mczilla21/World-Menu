@@ -3,6 +3,7 @@ import { getDb } from '../db/connection.js';
 import { broadcastToAll } from '../ws/broadcast.js';
 import { autoTranslateItem } from '../auto-translate.js';
 import { logActivity } from '../activity.js';
+import { getSession, isManager, noEmployeesYet } from '../auth.js';
 
 function enrichItems(items: any[]) {
   const db = getDb();
@@ -61,6 +62,7 @@ export function registerMenuRoutes(app: FastifyInstance) {
           is_popular ? 1 : 0, prep_time_minutes, is_special ? 1 : 0, special_price, serves, is_alcohol ? 1 : 0, ingredients);
       broadcastToAll({ type: 'MENU_UPDATED' });
       const newId = Number(result.lastInsertRowid);
+      logActivity(req, 'menu_item_added', { detail: name });
       // Auto-translate in background (don't await — returns immediately)
       autoTranslateItem(newId, name, description).catch(() => {});
       const item = getDb().prepare(`
@@ -79,12 +81,18 @@ export function registerMenuRoutes(app: FastifyInstance) {
     ingredients?: string;
   } }>(
     '/api/menu/:id',
-    (req) => {
+    (req, reply) => {
       const db = getDb();
       const existing = db.prepare('SELECT * FROM menu_items WHERE id = ?').get(Number(req.params.id)) as any;
       if (!existing) return { error: 'Not found' };
 
       const b = req.body;
+      // Anyone on shift may mark a dish sold out / back on. Changing anything else
+      // about a dish (name, price, photo...) needs a manager or owner.
+      const onlySoldOut = Object.keys(b || {}).every(k => k === 'is_active');
+      if (!onlySoldOut && !isManager(getSession(req)) && !noEmployeesYet()) {
+        return reply.code(403).send({ error: 'manager_required', message: 'Manager or owner login required' });
+      }
       const name = b.name ?? existing.name;
       const category_id = b.category_id ?? existing.category_id;
       const is_active = b.is_active !== undefined ? (b.is_active ? 1 : 0) : existing.is_active;
@@ -108,6 +116,13 @@ export function registerMenuRoutes(app: FastifyInstance) {
           is_popular, prep_time_minutes, is_special, special_price, serves, is_alcohol, ingredients, req.params.id);
 
       if (is_active !== existing.is_active) logActivity(req, is_active ? 'item_un86' : 'item_86', { detail: name });
+      if (!onlySoldOut) {
+        const changed: string[] = [];
+        if (name !== existing.name) changed.push(`renamed from "${existing.name}"`);
+        if (Number(price) !== Number(existing.price)) changed.push(`price ${existing.price} -> ${price}`);
+        if (image !== existing.image) changed.push(image ? 'new photo' : 'photo removed');
+        logActivity(req, 'menu_item_changed', { detail: changed.length ? `${name}: ${changed.join(', ')}` : name });
+      }
       broadcastToAll({ type: 'MENU_UPDATED' });
       const item = db.prepare(`
         SELECT m.*, c.name as category_name, c.show_in_kitchen as category_show_in_kitchen
@@ -120,6 +135,9 @@ export function registerMenuRoutes(app: FastifyInstance) {
   app.delete<{ Params: { id: string } }>('/api/menu/:id', (req) => {
     const db = getDb();
     const id = Number(req.params.id);
+    const gone = db.prepare('SELECT name FROM menu_items WHERE id = ?').get(id) as any;
+    try { db.prepare('DELETE FROM item_modifier_groups WHERE menu_item_id = ?').run(id); } catch {}
+    if (gone) logActivity(req, 'menu_item_removed', { detail: gone.name });
     db.prepare('DELETE FROM item_variants WHERE menu_item_id = ?').run(id);
     db.prepare('DELETE FROM item_allergens WHERE menu_item_id = ?').run(id);
     db.prepare('DELETE FROM menu_items WHERE id = ?').run(id);

@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { useMenu } from '../../hooks/useMenu';
 import { useI18n } from '../../i18n/useI18n';
 
-const CategoryManager = lazy(() => import('./CategoryManager'));
 const MenuItemManager = lazy(() => import('./MenuItemManager'));
 const ModifierManager = lazy(() => import('./ModifierManager'));
 const TranslationManager = lazy(() => import('./TranslationManager'));
@@ -34,8 +33,8 @@ const sections: { key: Section; label: string; icon: string; color: string; acti
   {
     key: 'menu', label: 'Menu', icon: '🍜', color: '#fef3c7', activeColor: '#f59e0b',
     subtabs: [
-      { key: 'items', label: 'Items & Categories', emoji: '📋', color: '#f59e0b' },
-      { key: 'modifiers', label: 'Customizations', emoji: '🔧', color: '#ea580c' },
+      { key: 'items', label: 'Dishes', emoji: '📋', color: '#f59e0b' },
+      { key: 'modifiers', label: 'Choices & add-ons', emoji: '🔧', color: '#ea580c' },
       { key: 'translations', label: 'Languages', emoji: '🌐', color: '#0ea5e9' },
     ],
   },
@@ -170,11 +169,7 @@ export default function AdminMode() {
         <Suspense fallback={<div style={{ textAlign: 'center', padding: 32, color: '#94a3b8' }}>Loading...</div>}>
           {/* Menu */}
           {subTab === 'items' && (
-            <div className="space-y-4">
-              <CategoryManager categories={categories} onUpdate={refresh} />
-              <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: 16 }} />
-              <MenuItemManager items={items} categories={categories} onUpdate={refresh} />
-            </div>
+            <MenuItemManager items={items} categories={categories} onUpdate={refresh} />
           )}
           {subTab === 'modifiers' && <ModifierManager categories={categories} />}
           {subTab === 'translations' && <TranslationManager items={items} categories={categories} />}

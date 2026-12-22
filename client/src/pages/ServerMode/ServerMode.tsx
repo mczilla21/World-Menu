@@ -357,7 +357,7 @@ export default function ServerMode() {
               <button onClick={() => setView('history')} className={`px-4 py-2.5 rounded-xl text-sm font-bold transition-colors ${view === 'history' ? 'bg-slate-600 text-white' : 'bg-slate-700 hover:bg-slate-600 text-slate-300'}`}>
                 📋 Orders
               </button>
-              <button onClick={() => setLookup('menu')} className="px-4 py-2.5 rounded-xl text-sm font-bold bg-violet-600 hover:bg-violet-500 text-white transition-colors">
+              <button onClick={() => setLookup('menu')} className="px-4 py-2.5 rounded-xl text-sm font-bold bg-purple-600 hover:bg-purple-500 text-white transition-colors">
                 🔍 Look up
               </button>
               <LangToggle />
@@ -377,7 +377,7 @@ export default function ServerMode() {
               <button onClick={() => setView('history')} className="px-3 py-2 rounded-xl text-xs font-bold bg-slate-700/90 hover:bg-slate-600 text-slate-200 shadow-lg transition-colors backdrop-blur-sm">
                 📋 Orders
               </button>
-              <button onClick={() => setLookup('tables')} className="px-3 py-2 rounded-xl text-xs font-bold bg-violet-600 hover:bg-violet-500 text-white shadow-lg transition-colors">
+              <button onClick={() => setLookup('tables')} className="px-3 py-2 rounded-xl text-xs font-bold bg-purple-600 hover:bg-purple-500 text-white shadow-lg transition-colors">
                 🔍 Look up
               </button>
               <div className="pointer-events-auto"><LangToggle /></div>

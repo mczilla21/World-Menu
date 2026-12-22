@@ -127,7 +127,7 @@ export default function LookupSheet({ initialTab, items, currency, draftTables, 
           <div className="flex gap-2">
             {(['tables', 'menu'] as const).map(k => (
               <button key={k} onClick={() => { setTab(k); setOpenTable(null); setOpenItem(null); }}
-                className={`flex-1 py-2.5 rounded-xl text-sm font-bold transition-colors ${tab === k ? 'bg-violet-600 text-white' : 'bg-slate-700 text-slate-300'}`}>
+                className={`flex-1 py-2.5 rounded-xl text-sm font-bold transition-colors ${tab === k ? 'bg-purple-600 text-white' : 'bg-slate-700 text-slate-300'}`}>
                 {k === 'tables' ? '🪑 Tables' : '🍜 Menu'}
               </button>
             ))}
@@ -146,19 +146,19 @@ export default function LookupSheet({ initialTab, items, currency, draftTables, 
                     <div>
                       <div className="text-base font-bold text-white">
                         {t.name.startsWith('To-Go') ? t.name : `Table ${t.name}`}
-                        {draftTables.has(t.name) && <span className="ml-2 text-[10px] font-bold text-amber-300">+ UNSENT ITEMS</span>}
+                        {draftTables.has(t.name) && <span className="ml-2 text-[10px] font-bold text-amber-600">+ UNSENT ITEMS</span>}
                       </div>
                       <div className="text-xs mt-0.5">
                         {t.pending
-                          ? <span className="text-amber-300 font-semibold">Guest order waiting for approval</span>
+                          ? <span className="text-amber-600 font-semibold">Guest order waiting for approval</span>
                           : t.waiting > 0
-                            ? <span className="text-amber-300 font-semibold">{t.waiting} of {t.count} still cooking</span>
-                            : <span className="text-emerald-400 font-semibold">All {t.count} served</span>}
+                            ? <span className="text-amber-600 font-semibold">{t.waiting} of {t.count} still cooking</span>
+                            : <span className="text-emerald-600 font-semibold">All {t.count} served</span>}
                       </div>
                     </div>
                     <div className="text-right">
-                      <div className={`text-sm font-bold ${t.minutes >= 30 ? 'text-red-400' : 'text-slate-200'}`}>{t.minutes}m</div>
-                      <div className="text-xs text-emerald-400 font-semibold">{currency}{t.total.toFixed(2)}</div>
+                      <div className={`text-sm font-bold ${t.minutes >= 30 ? 'text-red-600' : 'text-slate-200'}`}>{t.minutes}m</div>
+                      <div className="text-xs text-emerald-600 font-semibold">{currency}{t.total.toFixed(2)}</div>
                     </div>
                   </button>
                 ))}
@@ -174,13 +174,13 @@ export default function LookupSheet({ initialTab, items, currency, draftTables, 
           {/* ---------- TABLES: one table ---------- */}
           {tab === 'tables' && current && (
             <>
-              <button onClick={() => setOpenTable(null)} className="text-sm text-violet-300 font-semibold mb-3">← All tables</button>
+              <button onClick={() => setOpenTable(null)} className="text-sm text-purple-600 font-semibold mb-3">← All tables</button>
               <div className="flex items-end justify-between mb-3">
                 <div>
                   <div className="text-xl font-black text-white">{current.name.startsWith('To-Go') ? current.name : `Table ${current.name}`}</div>
                   <div className="text-xs text-slate-400">Seated {current.minutes} min ago</div>
                 </div>
-                <div className="text-xl font-black text-emerald-400">{currency}{current.total.toFixed(2)}</div>
+                <div className="text-xl font-black text-emerald-600">{currency}{current.total.toFixed(2)}</div>
               </div>
               <p className="text-[11px] text-slate-500 mb-3">Total is items only — tax and tip are added at payment.</p>
 
@@ -189,7 +189,7 @@ export default function LookupSheet({ initialTab, items, currency, draftTables, 
                   <div className="flex items-center justify-between mb-2">
                     <span className="text-sm font-bold text-white">
                       #{o.order_number}
-                      {!!o.needs_approval && <span className="ml-2 text-[10px] font-bold text-amber-300">WAITING FOR APPROVAL</span>}
+                      {!!o.needs_approval && <span className="ml-2 text-[10px] font-bold text-amber-600">WAITING FOR APPROVAL</span>}
                     </span>
                     <span className="text-[11px] text-slate-400">{clock(o.created_at)} · {minutesSince(o.created_at)}m ago</span>
                   </div>
@@ -197,11 +197,11 @@ export default function LookupSheet({ initialTab, items, currency, draftTables, 
                     {(o.items || []).map(i => (
                       <div key={i.id}>
                         <div className="flex items-center justify-between text-sm">
-                          <span className="text-slate-100">
+                          <span className="text-slate-200">
                             {i.quantity}× {i.menu_item_id ? tItem(i.menu_item_id, i.item_name) : i.item_name}
                             {i.variant_name ? <span className="text-slate-400"> ({i.variant_name})</span> : null}
                           </span>
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${i.is_done ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${i.is_done ? 'bg-emerald-500/20 text-emerald-600' : 'bg-amber-500/20 text-amber-600'}`}>
                             {i.is_done ? 'READY' : 'COOKING'}
                           </span>
                         </div>
@@ -213,7 +213,7 @@ export default function LookupSheet({ initialTab, items, currency, draftTables, 
               ))}
 
               {draftTables.has(current.name) && (
-                <p className="text-xs text-amber-300 mb-2">This table also has unsent items waiting on this device.</p>
+                <p className="text-xs text-amber-600 mb-2">This table also has unsent items waiting on this device.</p>
               )}
 
               <div className="mt-4">
@@ -242,7 +242,7 @@ export default function LookupSheet({ initialTab, items, currency, draftTables, 
                 value={query}
                 onChange={e => setQuery(e.target.value)}
                 placeholder="Search: dish, ingredient, allergen…"
-                className="w-full px-4 py-3 rounded-xl bg-slate-900 border border-slate-600 text-white text-base placeholder-slate-500 mb-3 outline-none focus:border-violet-500"
+                className="w-full px-4 py-3 rounded-xl bg-slate-900 border border-slate-600 text-white text-base placeholder-slate-500 mb-3 outline-none focus:border-purple-500"
               />
               {matches.length === 0 && <p className="text-center text-slate-500 py-8">Nothing on the menu matches “{query}”.</p>}
               <div className="space-y-1.5">
@@ -254,8 +254,8 @@ export default function LookupSheet({ initialTab, items, currency, draftTables, 
                     </div>
                     <div className="text-right shrink-0">
                       {!i.is_active
-                        ? <span className="text-[10px] font-black px-2 py-1 rounded-full bg-red-500/20 text-red-300">86 — OUT</span>
-                        : <span className="text-sm font-semibold text-emerald-400">{currency}{(i.is_special && i.special_price != null ? i.special_price : (i.variants?.[0]?.price ?? i.price)).toFixed(2)}{i.variants?.length > 1 ? '+' : ''}</span>}
+                        ? <span className="text-[10px] font-black px-2 py-1 rounded-full bg-red-500/20 text-red-600">86 — OUT</span>
+                        : <span className="text-sm font-semibold text-emerald-600">{currency}{(i.is_special && i.special_price != null ? i.special_price : (i.variants?.[0]?.price ?? i.price)).toFixed(2)}{i.variants?.length > 1 ? '+' : ''}</span>}
                     </div>
                   </button>
                 ))}
@@ -266,16 +266,16 @@ export default function LookupSheet({ initialTab, items, currency, draftTables, 
           {/* ---------- MENU: one item ---------- */}
           {tab === 'menu' && openItem && (
             <>
-              <button onClick={() => setOpenItem(null)} className="text-sm text-violet-300 font-semibold mb-3">← Back to search</button>
+              <button onClick={() => setOpenItem(null)} className="text-sm text-purple-600 font-semibold mb-3">← Back to search</button>
               <div className="text-xl font-black text-white">{tItem(openItem.id, openItem.name)}</div>
               {tItem(openItem.id, openItem.name) !== openItem.name && <div className="text-xs text-slate-400">{openItem.name}</div>}
               <div className="text-xs text-slate-400 mb-2">{openItem.category_name}</div>
 
               {!openItem.is_active && (
-                <div className="mb-3 px-3 py-2 rounded-xl bg-red-500/20 text-red-200 text-sm font-bold">86 — out right now. Can't be ordered.</div>
+                <div className="mb-3 px-3 py-2 rounded-xl bg-red-500/20 text-red-700 text-sm font-bold">86 — out right now. Can't be ordered.</div>
               )}
 
-              <div className="text-base font-bold text-emerald-400 mb-3">{price(openItem)}</div>
+              <div className="text-base font-bold text-emerald-600 mb-3">{price(openItem)}</div>
 
               <Section title="Description">
                 {openItem.description || <Missing />}
@@ -283,18 +283,18 @@ export default function LookupSheet({ initialTab, items, currency, draftTables, 
               <Section title="Ingredients">
                 {(openItem.ingredients || '').trim()
                   ? <div className="flex flex-wrap gap-1.5">{openItem.ingredients.split(',').map(s => s.trim()).filter(Boolean).map(s => (
-                      <span key={s} className="px-2 py-1 rounded-lg bg-slate-700 text-slate-100 text-xs">{s}</span>
+                      <span key={s} className="px-2 py-1 rounded-lg bg-slate-700 text-slate-200 text-xs">{s}</span>
                     ))}</div>
                   : <Missing />}
               </Section>
               <Section title="Allergens">
                 {(openItem.allergens || []).length > 0
                   ? <div className="flex flex-wrap gap-1.5">{openItem.allergens.map(code => (
-                      <span key={code} className="px-2 py-1 rounded-lg bg-red-500/20 text-red-200 text-xs font-semibold">
+                      <span key={code} className="px-2 py-1 rounded-lg bg-red-500/20 text-red-700 text-xs font-semibold">
                         {ALLERGEN_MAP[code]?.icon} {ALLERGEN_MAP[code]?.name || code}
                       </span>
                     ))}</div>
-                  : <span className="text-amber-300">None entered for this dish — that does NOT mean it has none. Check with the kitchen.</span>}
+                  : <span className="text-amber-600">None entered for this dish — that does NOT mean it has none. Check with the kitchen.</span>}
               </Section>
               {(openItem.serves || openItem.prep_time_minutes > 0 || !!openItem.is_alcohol) && (
                 <Section title="Good to know">
@@ -313,7 +313,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   return (
     <div className="mb-3">
       <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wide mb-1">{title}</div>
-      <div className="text-sm text-slate-100 leading-relaxed">{children}</div>
+      <div className="text-sm text-slate-200 leading-relaxed">{children}</div>
     </div>
   );
 }

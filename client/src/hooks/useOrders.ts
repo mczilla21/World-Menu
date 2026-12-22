@@ -42,7 +42,10 @@ export function useOrders() {
   const fetchActive = useCallback(async () => {
     try {
       const res = await fetch('/api/orders/active');
-      setActiveOrders(await res.json());
+      // A guest order isn't the kitchen's business until a staff member approves it.
+      // Without this filter it showed up on the kitchen screen at the next refresh,
+      // approved or not -- which defeats the approval step.
+      setActiveOrders((await res.json()).filter((o: any) => !o.needs_approval));
     } catch {
       setActiveOrders([]);
     }

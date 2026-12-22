@@ -193,6 +193,17 @@ const MANAGER_ONLY: Array<[string | null, RegExp]> = [
   ['PUT', /^\/api\/time-entries\/\d+$/],
   ['DELETE', /^\/api\/time-entries\/\d+$/],
   ['POST', /^\/api\/menu\/import$/],
+  // Building the menu is the boss's job. (Marking a dish sold out is NOT on this list:
+  // PUT /api/menu/:id checks for itself, so the kitchen can still 86 a dish.)
+  ['POST', /^\/api\/menu$/],
+  ['DELETE', /^\/api\/menu\/\d+$/],
+  ['POST', /^\/api\/menu\/\d+\/variants$/],
+  ['PUT', /^\/api\/menu\/\d+\/(allergens|modifier-groups)$/],
+  ['PUT', /^\/api\/variants\/\d+$/],
+  ['DELETE', /^\/api\/variants\/\d+$/],
+  ['POST', /^\/api\/(categories|modifier-groups|modifiers|combos)$/],
+  ['PUT', /^\/api\/(categories|modifier-groups|modifiers|combos)\/\d+$/],
+  ['DELETE', /^\/api\/(categories|modifier-groups|modifiers|combos|combo-slots)\/\d+$/],
   ['POST', /^\/api\/daily-reset$/],
 ];
 
